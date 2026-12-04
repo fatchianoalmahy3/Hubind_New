@@ -6,16 +6,32 @@ import { validateGoogleMapsUrl } from '../../../src/core/utils/mapsHelpers';
 import { stripNisSymbols } from '../../../src/core/utils/nisHelpers';
 import { normalizeStr, pickField } from '../../../src/core/utils/rowFieldHelpers';
 import {
+  buildDigitalRaportVerificationData,
+  searchCertificateVerificationRecords,
+} from '../../../src/core/portal/portalRaportVerification';
+import {
   mapPublicDudiRows,
   mapPublicStudentRecord,
 } from '../../../src/core/portal/portalTransformers';
 import { getFirestoreWorkspaceConfig } from '../../config/runtimeConfig';
 import {
+  fetchBatchSheetsViaGas,
   fetchLiveSheetViaGas,
   fetchMasterSiswaRows,
   getOrBuildSiswaIndex,
-  writeLiveSheetViaGas,
 } from '../../services/sheetsTransport';
+import {
+  getSharedIdempotency,
+  setSharedIdempotency,
+} from '../../services/redisSharedLayer';
+import {
+  coalescedCreateSheetRow,
+  coalescedUpdateSheetRow,
+} from '../../services/writeCoalescer';
+import {
+  checkDistributedRateLimit,
+  extractClientIp,
+} from '../../utils/rateLimiter';
 import {
   computeWeakEtag,
   handlePortalError,
@@ -23,12 +39,50 @@ import {
   setPublicSwrCacheHeaders,
 } from '../../utils/httpHelpers';
 
+interface CachedStudentSubmitReceipt {
+  verifiedInSpreadsheet: boolean;
+  sheetRowNumber?: number;
+  savedAt: string;
+  application: any;
+}
+
+const localSubmitIdempotency = new Map<
+  string,
+  { expiresAt: number; data: CachedStudentSubmitReceipt }
+>();
+
+function getLocalIdempotency(key: string): CachedStudentSubmitReceipt | null {
+  if (!key) return null;
+  const hit = localSubmitIdempotency.get(key);
+  if (!hit) return null;
+  if (Date.now() > hit.expiresAt) {
+    localSubmitIdempotency.delete(key);
+    return null;
+  }
+  return hit.data;
+}
+
+function setLocalIdempotency(key: string, data: CachedStudentSubmitReceipt): void {
+  if (!key) return;
+  if (localSubmitIdempotency.size >= 2000) {
+    const now = Date.now();
+    for (const [k, v] of localSubmitIdempotency.entries()) {
+      if (now > v.expiresAt) localSubmitIdempotency.delete(k);
+    }
+    if (localSubmitIdempotency.size >= 2000) {
+      const first = localSubmitIdempotency.keys().next().value;
+      if (first) localSubmitIdempotency.delete(first);
+    }
+  }
+  localSubmitIdempotency.set(key, { expiresAt: Date.now() + 180_000, data });
+}
+
 export function registerPublicStudentRoutes(app: Express): void {
   // Public configuration summary (no dummy stats, no sensitive private admin data)
   app.get('/api/public/config-summary', async (_req: Request, res: Response) => {
     try {
       const cfg = await getFirestoreWorkspaceConfig();
-      setPublicSwrCacheHeaders(res, false, 15, 60);
+      setPublicSwrCacheHeaders(res, false, 15, 300, 30);
       res.json({
         success: true,
         activeYear: cfg.activeYear,
@@ -83,12 +137,175 @@ export function registerPublicStudentRoutes(app: Express): void {
 
       const etag = computeWeakEtag({ s: config.spreadsheetId, y: config.activeYear, k: 'public_dudi', mapped });
       res.setHeader('ETag', etag);
-      setPublicSwrCacheHeaders(res, fresh, 15, 60);
+      setPublicSwrCacheHeaders(res, fresh, 15, 300, 30);
       if (!fresh && isEtagMatched(req, etag)) {
         return res.status(304).end();
       }
 
       res.json({ success: true, total: mapped.length, etag, data: mapped });
+    } catch (err: any) {
+      handlePortalError(res, err);
+    }
+  });
+
+  // Public Digital Raport & Sertifikat QR Verification (no auth required)
+  app.get('/api/public/verify-raport', async (req: Request, res: Response) => {
+    try {
+      const nis = String(req.query.nis || '').trim();
+      const id = String(req.query.id || '').trim();
+      const fresh = String(req.query.fresh || '') === '1';
+      if (!nis && !id) {
+        return res.status(400).json({
+          success: false,
+          found: false,
+          message: 'Parameter NIS atau ID Penempatan wajib disertakan.',
+        });
+      }
+
+      const [wsConfig, batchRes] = await Promise.all([
+        getFirestoreWorkspaceConfig(fresh),
+        fetchBatchSheetsViaGas(
+          [
+            'data_plotting',
+            'Master_Siswa_XI',
+            'Master_DUDI',
+            'Monitoring_5_Tahap',
+            'Master_Jurusan',
+            'Master_Guru_Pendamping',
+            'Data_Pengajuan_PKL',
+          ],
+          new Set(['data_plotting', 'Monitoring_5_Tahap']),
+          fresh
+        ),
+      ]);
+
+      const sheets = batchRes.sheets || {};
+      const record = buildDigitalRaportVerificationData({
+        nis,
+        id,
+        plottingRows: sheets.data_plotting || [],
+        siswaRows: sheets.Master_Siswa_XI || [],
+        dudiRows: sheets.Master_DUDI || [],
+        monitoringRows: sheets.Monitoring_5_Tahap || [],
+        jurusanRows: sheets.Master_Jurusan || [],
+        guruRows: sheets.Master_Guru_Pendamping || [],
+        pengajuanRows: sheets.Data_Pengajuan_PKL || [],
+        activeYear: wsConfig.activeYear,
+        raportCriteria: wsConfig.raportCriteria,
+      });
+
+      if (!record) {
+        setPublicSwrCacheHeaders(res, true, 0, 0, 0);
+        return res.json({
+          success: true,
+          found: false,
+          message: 'Data Raport / Sertifikat PKL tidak ditemukan di Cloud Server.',
+        });
+      }
+
+      const etag = computeWeakEtag({
+        s: wsConfig.spreadsheetId,
+        y: wsConfig.activeYear,
+        k: 'verify_raport',
+        nis,
+        id,
+        record,
+      });
+      res.setHeader('ETag', etag);
+      setPublicSwrCacheHeaders(res, fresh, 15, 120, 30);
+      if (!fresh && isEtagMatched(req, etag)) {
+        return res.status(304).end();
+      }
+      return res.json({
+        success: true,
+        found: true,
+        etag,
+        data: record,
+      });
+    } catch (err: any) {
+      handlePortalError(res, err);
+    }
+  });
+
+  // Public Certificate & Raport Search by NIS, Name, No. Surat, No. Seri Blangko, or QR Code
+  app.get('/api/public/verify-certificate-search', async (req: Request, res: Response) => {
+    try {
+      const rate = await checkDistributedRateLimit(
+        'cert_search',
+        extractClientIp(req),
+        40,
+        60_000
+      );
+      if (!rate.allowed) {
+        res.setHeader('Retry-After', String(rate.retryAfterSec));
+        return res.status(429).json({
+          success: false,
+          results: [],
+          message: `Terlalu banyak permintaan pencarian. Coba lagi dalam ${rate.retryAfterSec} detik.`,
+        });
+      }
+
+      const rawQ = String(req.query.q || '').trim().slice(0, 180);
+      if (rawQ.length < 2) {
+        return res.status(400).json({
+          success: false,
+          results: [],
+          message: 'Masukkan minimal 2 karakter (NIS, Nama Siswa, No. Seri, No. Surat, atau QR).',
+        });
+      }
+
+      const fresh = String(req.query.fresh || '') === '1';
+      const [wsConfig, batchRes] = await Promise.all([
+        getFirestoreWorkspaceConfig(fresh),
+        fetchBatchSheetsViaGas(
+          [
+            'data_plotting',
+            'Master_Siswa_XI',
+            'Master_DUDI',
+            'Monitoring_5_Tahap',
+            'Master_Jurusan',
+            'Data_Pengajuan_PKL',
+            'Log_Penerbitan_Surat',
+          ],
+          new Set(['data_plotting', 'Monitoring_5_Tahap']),
+          fresh
+        ),
+      ]);
+
+      const sheets = batchRes.sheets || {};
+      const results = searchCertificateVerificationRecords({
+        query: rawQ,
+        plottingRows: sheets.data_plotting || [],
+        siswaRows: sheets.Master_Siswa_XI || [],
+        dudiRows: sheets.Master_DUDI || [],
+        monitoringRows: sheets.Monitoring_5_Tahap || [],
+        jurusanRows: sheets.Master_Jurusan || [],
+        pengajuanRows: sheets.Data_Pengajuan_PKL || [],
+        logSuratRows: sheets.Log_Penerbitan_Surat || [],
+      });
+
+      const etag = computeWeakEtag({
+        s: wsConfig.spreadsheetId,
+        y: wsConfig.activeYear,
+        k: 'cert_search',
+        q: rawQ.toLowerCase(),
+        results,
+      });
+      res.setHeader('ETag', etag);
+      setPublicSwrCacheHeaders(res, fresh, 10, 60, 15);
+      if (!fresh && isEtagMatched(req, etag)) {
+        return res.status(304).end();
+      }
+
+      return res.json({
+        success: true,
+        total: results.length,
+        results,
+        message:
+          results.length > 0
+            ? `Ditemukan ${results.length} data sertifikat/raport PKL.`
+            : 'Tidak ditemukan data sertifikat/raport PKL yang sesuai.',
+      });
     } catch (err: any) {
       handlePortalError(res, err);
     }
@@ -114,7 +331,10 @@ export function registerPublicStudentRoutes(app: Express): void {
       const rawNisStr = String(payload.nis).trim();
       const cleanNisInput = stripNisSymbols(rawNisStr) || rawNisStr;
 
-      const masterSiswaRes = await fetchMasterSiswaRows().catch(() => ({ rows: [] as any[] }));
+      const [wsConfig, masterSiswaRes] = await Promise.all([
+        getFirestoreWorkspaceConfig(),
+        fetchMasterSiswaRows().catch(() => ({ rows: [] as any[] })),
+      ]);
       let canonicalNis = cleanNisInput;
       let canonicalNama = String(payload.nama).trim();
       let canonicalJurusan = String(payload.jurusan || '');
@@ -177,7 +397,7 @@ export function registerPublicStudentRoutes(app: Express): void {
             autoGuruPendamping = pickField(matchedDudiRow, 'Guru_Pendamping', 'guruPendamping');
           } else if (resolvedDudiNama) {
             const newDudiId = `DUD-${Date.now().toString(36).toUpperCase()}`;
-            await writeLiveSheetViaGas('Master_DUDI', 'CREATE', {
+            await coalescedCreateSheetRow(wsConfig.spreadsheetId, 'Master_DUDI', {
               id: newDudiId,
               ID: newDudiId,
               Nama_DUDI: resolvedDudiNama,
@@ -189,6 +409,7 @@ export function registerPublicStudentRoutes(app: Express): void {
               Jam_Kerja: String(payload.jam_kerja || payload.Jam_Kerja || '').trim(),
               Kuota_Maksimal: 4,
               Status_Kerjasama: 'Mitra Baru',
+              Metode_TTD_DUDI: 'QR Code Digital',
             });
             resolvedDudiId = newDudiId;
           }
@@ -198,8 +419,34 @@ export function registerPublicStudentRoutes(app: Express): void {
       }
 
       const cleanClientRequestId = String(payload.client_request_id || '').trim();
+      const pairDedupKey =
+        canonicalNis && (resolvedDudiId || resolvedDudiNama)
+          ? `pair:${wsConfig.spreadsheetId || 'ws'}:${canonicalNis}::${resolvedDudiId || normalizeStr(resolvedDudiNama)}`
+          : '';
+      const reqIdemKey = cleanClientRequestId
+        ? `req:${wsConfig.spreadsheetId || 'ws'}:${cleanClientRequestId}`
+        : '';
+
+      const idemHit =
+        (reqIdemKey ? getLocalIdempotency(reqIdemKey) : null) ||
+        (pairDedupKey ? getLocalIdempotency(pairDedupKey) : null) ||
+        (reqIdemKey ? await getSharedIdempotency<CachedStudentSubmitReceipt>('student_submit', reqIdemKey) : null) ||
+        (pairDedupKey ? await getSharedIdempotency<CachedStudentSubmitReceipt>('student_submit', pairDedupKey) : null);
+
+      if (idemHit) {
+        return res.json({
+          success: true,
+          deduplicated: true,
+          verifiedInSpreadsheet: idemHit.verifiedInSpreadsheet,
+          sheetRowNumber: idemHit.sheetRowNumber,
+          savedAt: idemHit.savedAt,
+          message: 'Pengajuan PKL Anda untuk DUDI ini sudah tercatat di Cloud Server.',
+          application: idemHit.application,
+        });
+      }
+
       try {
-        const existingRes = await fetchLiveSheetViaGas('Data_Pengajuan_PKL', true);
+        const existingRes = await fetchLiveSheetViaGas('Data_Pengajuan_PKL', false);
         const existingApp = existingRes.rows.find((r: any) => {
           const rReqId = pickField(r, 'No_Pengajuan', 'noPengajuan', 'id');
           if (cleanClientRequestId && rReqId === cleanClientRequestId) return true;
@@ -218,30 +465,36 @@ export function registerPublicStudentRoutes(app: Express): void {
           const existingMaps = pickField(existingApp, 'Link_Maps', 'linkMaps', 'link_maps');
           const existingHari = pickField(existingApp, 'Hari_Kerja', 'hariKerja', 'hari_kerja');
           const existingJam = pickField(existingApp, 'Jam_Kerja', 'jamKerja', 'jam_kerja');
-          return res.json({
-            success: true,
-            deduplicated: true,
+          const dedupApp = {
+            ...existingApp,
+            id: existingId,
+            No_Pengajuan: existingId,
+            nis: canonicalNis,
+            nama_siswa: pickField(existingApp, 'Nama_Siswa', 'namaSiswa', 'nama_siswa') || canonicalNama,
+            kelas: pickField(existingApp, 'Kelas', 'kelas') || canonicalKelas,
+            jurusan: pickField(existingApp, 'Jurusan', 'jurusan') || canonicalJurusan,
+            nama_dudi: pickField(existingApp, 'DUDI_Tujuan', 'dudiTujuan', 'nama_dudi') || resolvedDudiNama,
+            Hari_Kerja: existingHari || String(payload.hari_kerja || '').trim(),
+            hari_kerja: existingHari || String(payload.hari_kerja || '').trim(),
+            Jam_Kerja: existingJam || String(payload.jam_kerja || '').trim(),
+            jam_kerja: existingJam || String(payload.jam_kerja || '').trim(),
+            Link_Maps: existingMaps || mapsCheck.normalizedUrl,
+            link_maps: existingMaps || mapsCheck.normalizedUrl,
+            status: pickField(existingApp, 'Status_Hubin', 'statusHubin', 'status') || 'Menunggu ACC Kakomli',
+          };
+          const cachedReceipt: CachedStudentSubmitReceipt = {
             verifiedInSpreadsheet: true,
             sheetRowNumber: existingApp._sheetRowNumber,
             savedAt: new Date().toISOString(),
+            application: dedupApp,
+          };
+          setLocalIdempotency(reqIdemKey, cachedReceipt);
+          setLocalIdempotency(pairDedupKey, cachedReceipt);
+          return res.json({
+            success: true,
+            deduplicated: true,
+            ...cachedReceipt,
             message: 'Pengajuan PKL Anda untuk DUDI ini sudah tercatat di Cloud Server.',
-            application: {
-              ...existingApp,
-              id: existingId,
-              No_Pengajuan: existingId,
-              nis: canonicalNis,
-              nama_siswa: pickField(existingApp, 'Nama_Siswa', 'namaSiswa', 'nama_siswa') || canonicalNama,
-              kelas: pickField(existingApp, 'Kelas', 'kelas') || canonicalKelas,
-              jurusan: pickField(existingApp, 'Jurusan', 'jurusan') || canonicalJurusan,
-              nama_dudi: pickField(existingApp, 'DUDI_Tujuan', 'dudiTujuan', 'nama_dudi') || resolvedDudiNama,
-              Hari_Kerja: existingHari || String(payload.hari_kerja || '').trim(),
-              hari_kerja: existingHari || String(payload.hari_kerja || '').trim(),
-              Jam_Kerja: existingJam || String(payload.jam_kerja || '').trim(),
-              jam_kerja: existingJam || String(payload.jam_kerja || '').trim(),
-              Link_Maps: existingMaps || mapsCheck.normalizedUrl,
-              link_maps: existingMaps || mapsCheck.normalizedUrl,
-              status: pickField(existingApp, 'Status_Hubin', 'statusHubin', 'status') || 'Menunggu ACC Kakomli',
-            },
           });
         }
       } catch {
@@ -309,7 +562,11 @@ export function registerPublicStudentRoutes(app: Express): void {
         'Data_Pengajuan_PKL',
         sheetRow
       );
-      const writeReceipt = await writeLiveSheetViaGas('Data_Pengajuan_PKL', 'CREATE', persistedPengajuan);
+      const writeReceipt = await coalescedCreateSheetRow(
+        wsConfig.spreadsheetId,
+        'Data_Pengajuan_PKL',
+        persistedPengajuan
+      );
 
       const backfillTasks: Promise<unknown>[] = [];
 
@@ -335,7 +592,7 @@ export function registerPublicStudentRoutes(app: Express): void {
           }
           if (Object.keys(studentUpdates).length > 0) {
             backfillTasks.push(
-              writeLiveSheetViaGas('Master_Siswa_XI', 'UPDATE', {
+              coalescedUpdateSheetRow(wsConfig.spreadsheetId, 'Master_Siswa_XI', {
                 id: siswaId,
                 ID: siswaId,
                 _sheetRowNumber: matchedStudent._sheetRowNumber,
@@ -366,7 +623,7 @@ export function registerPublicStudentRoutes(app: Express): void {
           const targetDudiId = pickField(matchedDudiRow, 'ID', 'id');
           if (targetDudiId) {
             backfillTasks.push(
-              writeLiveSheetViaGas('Master_DUDI', 'UPDATE', {
+              coalescedUpdateSheetRow(wsConfig.spreadsheetId, 'Master_DUDI', {
                 id: targetDudiId,
                 ID: targetDudiId,
                 _sheetRowNumber: matchedDudiRow._sheetRowNumber,
@@ -381,13 +638,23 @@ export function registerPublicStudentRoutes(app: Express): void {
         await Promise.allSettled(backfillTasks);
       }
 
-      res.json({
-        success: true,
+      const finalReceipt: CachedStudentSubmitReceipt = {
         verifiedInSpreadsheet: writeReceipt.verified,
         sheetRowNumber: writeReceipt.sheetRowNumber,
         savedAt: writeReceipt.savedAt,
-        message: 'Pengajuan PKL berhasil disimpan dan diverifikasi ke Cloud Server.',
         application: sheetRow,
+      };
+      setLocalIdempotency(reqIdemKey, finalReceipt);
+      setLocalIdempotency(pairDedupKey, finalReceipt);
+      await Promise.allSettled([
+        reqIdemKey ? setSharedIdempotency('student_submit', reqIdemKey, finalReceipt, 180) : Promise.resolve(),
+        pairDedupKey ? setSharedIdempotency('student_submit', pairDedupKey, finalReceipt, 180) : Promise.resolve(),
+      ]);
+
+      res.json({
+        success: true,
+        ...finalReceipt,
+        message: 'Pengajuan PKL berhasil disimpan dan diverifikasi ke Cloud Server.',
       });
     } catch (err: any) {
       handlePortalError(res, err);

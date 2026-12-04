@@ -46,6 +46,7 @@ export const DEFAULT_MONITORING_STAGE_CONTROL: MonitoringStageControl = {
 export interface Siswa {
   id: string;
   nis: string;
+  nisn?: string;
   nik: string;
   nama: string;
   jenisKelamin: 'Laki-laki' | 'Perempuan';
@@ -83,6 +84,8 @@ export interface Kelas {
   jumlahSiswa: number;
 }
 
+export type MetodeTtdDudi = 'Stempel Basah' | 'QR Code Digital';
+
 export interface Dudi {
   id: string;
   namaDudi: string;
@@ -101,6 +104,7 @@ export interface Dudi {
   kuotaMaksimal: number;
   terisi: number;
   statusKerjasama: 'MoU Aktif' | 'Proses Perpanjangan' | 'Mitra Baru';
+  metodeTtdDudi?: MetodeTtdDudi;
 }
 
 export interface Guru {
@@ -254,17 +258,22 @@ export interface Monitoring {
   nilaiDudiTerkumpul?: boolean;
   blangkoSertifikatBawa?: boolean;
   statusTahap: 'Belum Terlaksana' | 'Terlaksana' | 'Tervalidasi Kakomli' | 'Tervalidasi Hubin';
+  verifikasiKakomli?: string;
+  verifikasiHubin?: string;
 }
 
 export interface Sertifikat {
   id: string;
   idPenempatan?: string;
   nis: string;
+  nisn?: string;
   namaSiswa: string;
   jurusan: string;
   kelas: string;
   idDudi?: string;
   dudiTujuan: string;
+  namaPic?: string;
+  metodeTtdDudi?: MetodeTtdDudi;
   nilaiK3lh: number;
   nilaiSoftskill: number;
   nilaiKompetensiTeknis: number;
@@ -315,5 +324,62 @@ export interface PenarikanMetaData {
   jurnalStatus?: PenarikanJurnalStatus | '';
   sertifikatStatus?: PenarikanSertifikatStatus | '';
 }
+
+export type RaportScoreBand = 'sb' | 'bsh' | 'mb' | 'bb';
+
+export interface RaportTpCriterion {
+  title: string;
+  sb: string;
+  bsh: string;
+  mb: string;
+  bb: string;
+}
+
+export interface RaportCriteriaTemplateSet {
+  tp1: RaportTpCriterion;
+  tp2: RaportTpCriterion;
+  tp3: RaportTpCriterion;
+  tp4: RaportTpCriterion;
+  catatanTemplate?: string;
+}
+
+export interface RaportCriteriaConfig extends RaportCriteriaTemplateSet {
+  perJurusan?: Record<string, Partial<RaportCriteriaTemplateSet>>;
+}
+
+export const DEFAULT_RAPORT_CRITERIA: RaportCriteriaConfig = {
+  tp1: {
+    title: 'Menerapkan soft skills yang dibutuhkan dalam dunia kerja (tempat PKL)',
+    sb: 'Sangat baik dalam menerapkan etika kerja, kedisiplinan, komunikasi profesional, inisiatif tinggi, serta kolaborasi tim di {dudi} ({jurusan}).',
+    bsh: 'Sudah baik dan mampu menerapkan etika kerja, kedisiplinan, tanggung jawab, serta kerja sama tim selama melaksanakan PKL di {dudi}.',
+    mb: 'Cukup mampu menerapkan sikap kerja, kedisiplinan, dan komunikasi di lingkungan kerja {dudi}, namun masih perlu meningkatkan konsistensi inisiatif.',
+    bb: 'Perlu bimbingan intensif dalam penerapan disiplin waktu, etika komunikasi, dan tanggung jawab soft skills di lingkungan dunia kerja.',
+  },
+  tp2: {
+    title: 'Menerapkan norma, POS dan K3LH yang ada pada dunia kerja (tempat PKL)',
+    sb: 'Sangat baik dan konsisten mematuhi seluruh norma kerja, Prosedur Operasional Standar (POS), serta prosedur Keselamatan dan Kesehatan Kerja (K3LH) bidang {jurusan}.',
+    bsh: 'Baik dalam mematuhi tata tertib, Prosedur Operasional Standar (POS), penggunaan APD, dan penerapan K3LH di lingkungan kerja {dudi}.',
+    mb: 'Cukup memahami dan mematuhi POS serta prinsip K3LH di tempat PKL, namun masih memerlukan pengawasan berkala.',
+    bb: 'Perlu pendampingan ketat dalam memahami dan menerapkan Prosedur Operasional Standar (POS) serta keselamatan kerja (K3LH).',
+  },
+  tp3: {
+    title: 'Menerapkan kompetensi teknis yang sudah dipelajari di sekolah dan atau baru dipelajari pada dunia kerja (tempat PKL)',
+    sb: 'Sangat kompeten dan terampil menerapkan serta mengembangkan kompetensi teknis keahlian {jurusan} secara mandiri dan presisi sesuai standar industri di {dudi}.',
+    bsh: 'Mampu menerapkan kompetensi teknis keahlian {jurusan} dengan baik serta cepat beradaptasi terhadap perangkat dan proses kerja baru di {dudi}.',
+    mb: 'Cukup mampu melaksanakan tugas teknis keahlian {jurusan} dengan arahan instruktur, namun masih perlu latihan untuk meningkatkan ketelitian.',
+    bb: 'Perlu bimbingan teknis berkelanjutan dalam menguasai keterampilan dasar dan praktik kerja kompetensi keahlian {jurusan}.',
+  },
+  tp4: {
+    title: 'Memahami alur bisnis dunia kerja tempat PKL',
+    sb: 'Sangat memahami alur proses bisnis, manajemen pelayanan/produksi, standar mutu, serta budaya industri pada bidang {jurusan} di {dudi}.',
+    bsh: 'Mampu memahami alur kerja, struktur layanan, dan tahapan operasional bisnis yang berjalan di {dudi} secara baik.',
+    mb: 'Cukup memahami gambaran umum alur operasional dan aktivitas usaha di {dudi}, namun perlu memperdalam keterkaitan antar unit kerja.',
+    bb: 'Perlu pembekalan dan pengenalan lebih lanjut mengenai alur kerja, proses bisnis, dan standar layanan dunia kerja.',
+  },
+  catatanTemplate:
+    'Peserta didik telah menyelesaikan Praktik Kerja Lapangan (PKL) Kompetensi Keahlian {jurusan} di {dudi} dengan capaian predikat {predikat} (rata-rata {rata_rata}).',
+  perJurusan: {},
+};
+
 
 

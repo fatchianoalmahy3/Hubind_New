@@ -303,7 +303,7 @@ export const AccountManagementModal: React.FC<AccountManagementModalProps> = ({
                 {isSuperAdmin ? 'Kelola Akun & Password Pengelola' : 'Ubah Username & Password Saya'}
               </h2>
               <p className="text-xs text-slate-500 truncate">
-                Tersimpan di Database Cloud Server dengan enkripsi SHA-256
+                Tersimpan di Database Cloud Server dengan enkripsi kata sandi terproteksi
               </p>
             </div>
           </div>

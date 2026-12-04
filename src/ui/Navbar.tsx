@@ -80,23 +80,19 @@ export const Navbar: React.FC<NavbarProps> = ({
 
       {/* Right: Uniform Height Controls (h-9 = 36px; w-9 square icon-only on smartphone) */}
       <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-        {/* Clean Connection Status (Text-led, no decorative pulsing dots) */}
-        <div
-          className="hidden xl:flex items-center gap-2 text-xs font-medium text-slate-600 pr-2 border-r border-slate-200 whitespace-nowrap shrink-0"
+        {/* Clean Text Connection Status (no decorative status dots) */}
+        <span
+          className={`hidden xl:inline-block text-xs font-medium pr-2.5 border-r border-slate-200 whitespace-nowrap shrink-0 ${
+            isConnected ? 'text-slate-600' : 'text-amber-700'
+          }`}
           title={
             isConnected
               ? 'Terhubung otomatis lintas perangkat ke Cloud Server'
               : 'Menunggu konfigurasi Cloud Server'
           }
         >
-          <span
-            className={`inline-block w-2 h-2 rounded-full shrink-0 ${
-              isConnected ? 'bg-emerald-600' : 'bg-amber-500'
-            }`}
-            aria-hidden="true"
-          />
-          <span>{isConnected ? 'Cloud Server Aktif' : 'Belum Terhubung'}</span>
-        </div>
+          {isConnected ? 'Server Terhubung' : 'Belum Terhubung'}
+        </span>
 
         {/* Academic Year Switcher */}
         <div className="flex items-center h-9 bg-slate-50 px-2 sm:px-2.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 shrink-0 focus-within:ring-2 focus-within:ring-blue-500/30 focus-within:border-blue-400">

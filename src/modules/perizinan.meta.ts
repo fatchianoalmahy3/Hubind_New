@@ -151,7 +151,7 @@ export const PerizinanMetadata: ModuleMetadata<PerizinanPKL> = {
       isFilterable: true,
       isSortable: true,
       clearDependentsWhenNotEquals: {
-        equals: 'Surat Dokter (SD)',
+        in: ['Surat Dokter (SD)', 'Izin (I)', 'Izin dispensasi (ID)'],
         targetFields: ['tanggalSelesaiIzin'],
       },
       options: [
@@ -216,26 +216,29 @@ export const PerizinanMetadata: ModuleMetadata<PerizinanPKL> = {
       validation: { required: true },
       labelWhen: {
         field: 'statusIzinOrtu',
-        equals: 'Surat Dokter (SD)',
-        label: 'Mulai Tanggal (Surat Dokter)',
+        in: ['Surat Dokter (SD)', 'Izin (I)', 'Izin dispensasi (ID)'],
+        label: 'Mulai Tanggal Izin',
       },
       helperText:
-        'Pilih tanggal izin siswa (1 hari; rentang tanggal otomatis muncul jika memilih Surat Dokter)',
+        'Pilih tanggal izin siswa (SO berlaku 1 hari; kategori SD, I, dan ID mendukung rentang tanggal)',
       helperTextWhen: {
         field: 'statusIzinOrtu',
-        equals: 'Surat Dokter (SD)',
-        helperText: 'Pilih tanggal mulai izin sesuai surat dokter',
+        in: ['Surat Dokter (SD)', 'Izin (I)', 'Izin dispensasi (ID)'],
+        helperText: 'Pilih tanggal mulai izin siswa',
       },
     },
     {
       key: 'tanggalSelesaiIzin',
-      label: 'Sampai Tanggal (Surat Dokter)',
+      label: 'Sampai Tanggal (Opsional)',
       type: 'date',
       isTableColumn: false,
       isFormInput: true,
       isSortable: true,
-      visibleWhen: { field: 'statusIzinOrtu', equals: 'Surat Dokter (SD)' },
-      helperText: 'Pilih tanggal berakhir izin sesuai surat dokter',
+      visibleWhen: {
+        field: 'statusIzinOrtu',
+        in: ['Surat Dokter (SD)', 'Izin (I)', 'Izin dispensasi (ID)'],
+      },
+      helperText: 'Kosongkan jika izin hanya 1 hari, atau pilih tanggal selesai untuk rentang hari',
     },
     {
       key: 'catatanPerizinan',

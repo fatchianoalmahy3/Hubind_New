@@ -9,7 +9,13 @@ import {
   formatPhoneDisplay,
   getWhatsAppHref,
 } from '../../core/utils/autoIdHelpers';
+import { normalizeMetodeTtdDudiValue } from '../../core/portal/portalRaportVerification';
+import { buildOfficialQrSignaturePayload } from '../../core/utils/raportCriteriaHelpers';
 import { QrCodeSvg } from '../QrCodeSvg';
+import {
+  buildOfficialDocumentId,
+  OfficialDocumentFooter,
+} from '../OfficialDocumentFooter';
 import {
   PAPER_DIMENSIONS,
   PAPER_SHEET_PADDING,
@@ -250,12 +256,13 @@ export const DocumentBodyRenderer: React.FC<{
   if (docKey === 'doc_mou') {
     const dudi = record as Dudi;
     return (
-      <div className="space-y-3 text-[12pt] font-serif leading-[1.35]">
+      <div className="flex-1 flex flex-col justify-between text-[12pt] font-serif text-black leading-[1.35]">
+        <div className="space-y-3">
         <div className="text-center space-y-0.5">
           <div className="font-bold uppercase underline text-[13pt] tracking-wide">
             NASKAH PERJANJIAN KERJASAMA (MEMORANDUM OF UNDERSTANDING)
           </div>
-          <div className="text-[12pt] font-serif text-slate-700">Nomor: {nomorSurat}</div>
+          <div className="text-[12pt] font-serif text-black">Nomor: {nomorSurat}</div>
         </div>
 
         <p className="text-justify text-[12pt] mt-3">
@@ -279,7 +286,7 @@ export const DocumentBodyRenderer: React.FC<{
                     href={getWhatsAppHref(dudi.kontakPic)!}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="font-serif tabular-nums text-[12pt] text-emerald-700 hover:underline print:text-slate-950 print:no-underline"
+                    className="font-serif tabular-nums text-[12pt] text-emerald-700 hover:underline print:text-black print:no-underline"
                   >
                     {formatPhoneDisplay(dudi.kontakPic)}
                   </a>
@@ -296,31 +303,55 @@ export const DocumentBodyRenderer: React.FC<{
           Kedua belah pihak sepakat untuk menjalin kerjasama dalam rangka Penyelenggaraan Praktik Kerja Industri (PKL), penyelarasan kurikulum kejuruan, dan pembinaan kompetensi kerja peserta didik pada Tahun Ajaran <b>{activeYear}</b> dengan kapasitas penempatan hingga <b>{dudi.kuotaMaksimal || '-'} siswa</b>.
         </p>
 
-        <div className="p-2.5 bg-slate-50 border border-slate-300 rounded-lg text-[12pt] font-serif space-y-1 print-avoid-break">
-          <div className="font-bold text-slate-900">Ruang Lingkup Kerjasama:</div>
-          <ol className="list-decimal list-inside space-y-0.5 text-slate-800">
+        <div className="p-2.5 bg-slate-50 border border-black rounded-lg text-[12pt] font-serif space-y-1 print-avoid-break">
+          <div className="font-bold text-black">Ruang Lingkup Kerjasama:</div>
+          <ol className="list-decimal list-inside space-y-0.5 text-black">
             <li>Penempatan peserta didik PKL sesuai kompetensi keahlian dan tata tertib K3 industri.</li>
             <li>Bimbingan teknis oleh instruktur industri (DUDI) dan guru pendamping sekolah.</li>
             <li>Penilaian akhir hasil PKL dan penerbitan sertifikat kompetensi industri.</li>
           </ol>
         </div>
 
-        <div className="flex justify-between items-end pt-6 font-serif text-[12pt] print-avoid-break">
-          <div className="text-center">
+        <div className="grid grid-cols-2 gap-8 items-stretch pt-6 font-serif text-[12pt] print-avoid-break">
+          <div className="flex flex-col items-center text-center">
             <div>PIHAK KEDUA,</div>
-            <div className="font-semibold">{dudi.namaDudi}</div>
-            <div className="h-14" />
-            <div className="font-bold underline">{dudi.namaPic || '..........................................'}</div>
-            <div className="text-[10.5pt] text-slate-600">Pimpinan / Pembimbing Industri</div>
+            <div className="font-bold">{dudi.namaDudi}</div>
+            <div className="h-[88px] shrink-0 flex items-center justify-center py-1">
+              {normalizeMetodeTtdDudiValue(dudi.metodeTtdDudi) === 'QR Code Digital' ? (
+                <QrCodeSvg
+                  value={buildOfficialQrSignaturePayload({
+                    docTitle: 'MOU KERJASAMA PKL',
+                    nomorSurat,
+                    signerName: dudi.namaPic || dudi.namaPemimpin || 'Pimpinan DUDI',
+                    signerTitle: 'Pimpinan / Pembimbing Industri',
+                    dudiName: dudi.namaDudi,
+                  })}
+                  size={60}
+                />
+              ) : null}
+            </div>
+            <div className="mt-auto">
+              <div className="font-bold underline">{dudi.namaPic || '..........................................'}</div>
+              <div className="text-[10.5pt] text-black">Pimpinan / Pembimbing Industri</div>
+            </div>
           </div>
-          <div className="text-center">
+          <div className="flex flex-col items-center text-center">
             <div>PIHAK PERTAMA,</div>
-            <div className="font-semibold">Kepala SMK PGRI 2 Ponorogo</div>
-            <div className="h-14" />
-            <div className="font-bold underline">{kepalaSekolah || '.........................................'}</div>
-            <div className="text-[10.5pt] text-slate-600">NIP. ..................................</div>
+            <div className="font-bold">Kepala SMK PGRI 2 Ponorogo</div>
+            <div className="h-[88px] shrink-0" />
+            <div className="mt-auto">
+              <div className="font-bold underline">{kepalaSekolah || '.........................................'}</div>
+              <div className="text-[10.5pt] text-black">NIP. ..................................</div>
+            </div>
           </div>
         </div>
+        </div>
+
+        <OfficialDocumentFooter
+          documentId={buildOfficialDocumentId('MOU', activeYear, nomorSurat, dudi.id, dudi.namaDudi)}
+          docCode={`No : ${nomorSurat}`}
+          className="mt-auto pt-4"
+        />
       </div>
     );
   }
@@ -352,13 +383,14 @@ export const DocumentBodyRenderer: React.FC<{
       '..........................................';
 
     return (
-      <div className="space-y-3 text-[12pt] font-serif leading-[1.35]">
+      <div className="flex-1 flex flex-col justify-between text-[12pt] font-serif text-black leading-[1.35]">
+        <div className="space-y-3">
         <div className="text-center space-y-0.5">
           <div className="font-bold uppercase underline text-[13pt] tracking-wide">
             LEMBAR PERMOHONAN REKOMENDASI PRAKERIN
           </div>
-          <div className="text-[12pt] font-serif text-slate-700">
-            No. Registrasi: <b className="font-serif tabular-nums text-slate-900">{req.noPengajuan}</b> • TA {activeYear}
+          <div className="text-[12pt] font-serif text-black">
+            No. Registrasi: <b className="font-serif tabular-nums text-black">{req.noPengajuan}</b> • TA {activeYear}
           </div>
         </div>
 
@@ -368,28 +400,28 @@ export const DocumentBodyRenderer: React.FC<{
 
         <table className="w-full text-[12pt] font-serif border-collapse my-1.5">
           <tbody>
-            <tr className="border-b border-slate-200">
+            <tr className="border-b border-slate-300">
               <td className="py-1 font-bold w-56">Nama Peserta Didik</td>
-              <td className="py-1 font-semibold">: {resolvedNama}</td>
+              <td className="py-1 font-bold">: {resolvedNama}</td>
             </tr>
-            <tr className="border-b border-slate-200">
+            <tr className="border-b border-slate-300">
               <td className="py-1 font-bold">NIS</td>
               <td className="py-1 font-serif tabular-nums text-[12pt]">: {formatNisVisual(resolvedNis)}</td>
             </tr>
-            <tr className="border-b border-slate-200">
+            <tr className="border-b border-slate-300">
               <td className="py-1 font-bold">Kompetensi Keahlian / Kelas</td>
               <td className="py-1">: {resolvedJurusan} / {resolvedKelas}</td>
             </tr>
-            <tr className="border-b border-slate-200">
+            <tr className="border-b border-slate-300">
               <td className="py-1 font-bold">DUDI Tujuan</td>
               <td className="py-1 font-bold text-blue-900">: {req.dudiTujuan}</td>
             </tr>
-            <tr className="border-b border-slate-200">
+            <tr className="border-b border-slate-300">
               <td className="py-1 font-bold">Alamat / Bidang Usaha</td>
               <td className="py-1">: {req.alamatDudi || '-'} ({req.bidangPekerjaan || '-'})</td>
             </tr>
             {mapsUrl && (
-              <tr className="border-b border-slate-200">
+              <tr className="border-b border-slate-300">
                 <td className="py-1 font-bold">Tautan Google Maps</td>
                 <td className="py-1 font-serif text-[10.5pt] break-all text-blue-800">: {mapsUrl}</td>
               </tr>
@@ -397,43 +429,75 @@ export const DocumentBodyRenderer: React.FC<{
           </tbody>
         </table>
 
-        <div className="border border-slate-300 rounded-lg p-3 bg-slate-50 font-serif text-[12pt] print-avoid-break">
-          <div className="font-bold text-slate-900 mb-1">
+        <div className="border border-black rounded-lg p-3 bg-slate-50 font-serif text-[12pt] print-avoid-break">
+          <div className="font-bold text-black mb-1">
             KEPUTUSAN KETUA KOMPETENSI KEAHLIAN (KAKOMLI):
           </div>
           <div className="flex items-center gap-6 mb-1">
             <span>[{req.statusKakomli === 'Disetujui' ? ' ✓ ' : '   '}] DISETUJUI</span>
             <span>[{req.statusKakomli === 'Ditolak' ? ' ✓ ' : '   '}] DITOLAK</span>
           </div>
-          <div className="text-[11pt] text-slate-700">
+          <div className="text-[11pt] text-black">
             Catatan: {req.catatanKakomli || '..................................................................'}
           </div>
         </div>
 
-        <div className="flex justify-between items-end gap-4 pt-5 font-serif text-[12pt] print-avoid-break">
-          <div className="text-center">
+        <div className="grid grid-cols-3 items-stretch gap-4 pt-5 font-serif text-[12pt] print-avoid-break">
+          <div className="flex flex-col items-center text-center">
             <div>Mengetahui Tempat PKL,</div>
-            <div className="font-semibold">Pimpinan / Pembimbing DUDI</div>
-            <div className="h-14" />
-            <div className="font-bold underline">{picDudiName}</div>
-            <div className="text-[10.5pt] text-slate-600">{req.dudiTujuan}</div>
+            <div className="font-bold">Pimpinan / Pembimbing DUDI</div>
+            <div className="h-[88px] shrink-0 flex items-center justify-center py-1">
+              {normalizeMetodeTtdDudiValue(matchedDudi?.metodeTtdDudi ?? (req as any).metodeTtdDudi) ===
+              'QR Code Digital' ? (
+                <QrCodeSvg
+                  value={buildOfficialQrSignaturePayload({
+                    nis: resolvedNis,
+                    docTitle: 'REKOMENDASI PENGAJUAN PKL',
+                    nomorSurat: req.noPengajuan || nomorSurat,
+                    signerName: picDudiName,
+                    signerTitle: 'Pimpinan / Pembimbing DUDI',
+                    dudiName: req.dudiTujuan,
+                  })}
+                  size={60}
+                />
+              ) : null}
+            </div>
+            <div className="mt-auto">
+              <div className="font-bold underline">{picDudiName}</div>
+              <div className="text-[10.5pt] text-black">{req.dudiTujuan}</div>
+            </div>
           </div>
 
-          <QrCodeSvg
-            value={mapsUrl}
-            size={72}
-            label="QR Lokasi Maps"
-            emptyText="Link Maps belum diisi"
-          />
+          <div className="flex items-center justify-center">
+            <QrCodeSvg
+              value={mapsUrl}
+              size={72}
+              label="QR Lokasi Maps"
+              emptyText="Link Maps belum diisi"
+            />
+          </div>
 
-          <div className="text-center">
+          <div className="flex flex-col items-center text-center">
             <div>Ponorogo, {tanggalSurat}</div>
-            <div className="font-semibold mt-0.5">Ketua Kompetensi Keahlian,</div>
-            <div className="h-14" />
-            <div className="font-bold underline">................................................</div>
-            <div className="text-[10.5pt] text-slate-600">NIP. ..................................</div>
+            <div className="font-bold mt-0.5">Ketua Kompetensi Keahlian,</div>
+            <div className="h-[88px] shrink-0" />
+            <div className="mt-auto">
+              <div className="font-bold underline">................................................</div>
+              <div className="text-[10.5pt] text-black">NIP. ..................................</div>
+            </div>
           </div>
         </div>
+        </div>
+
+        <OfficialDocumentFooter
+          documentId={buildOfficialDocumentId('AJU', activeYear, req.noPengajuan, resolvedNis, req.dudiTujuan)}
+          leftContent={
+            <span className="font-bold uppercase">
+              {resolvedNama} - {resolvedKelas}
+            </span>
+          }
+          className="mt-auto pt-4"
+        />
       </div>
     );
   }
@@ -501,7 +565,8 @@ export const DocumentBodyRenderer: React.FC<{
 
   if (docKey === 'doc_pengantaran') {
     return (
-      <div className="space-y-3 text-[12pt] font-serif leading-[1.35]">
+      <div className="flex-1 flex flex-col justify-between text-[12pt] font-serif text-black leading-[1.35]">
+        <div className="space-y-3">
         <div className="flex justify-between gap-4 font-serif text-[12pt]">
           <div>
             <div>Nomor : {nomorSurat}</div>
@@ -522,22 +587,22 @@ export const DocumentBodyRenderer: React.FC<{
           Berdasarkan surat balasan kesediaan tempat PKL Tahun Ajaran {activeYear}, bersama ini kami menyerahkan peserta didik SMK PGRI 2 Ponorogo untuk melaksanakan Praktik Kerja Industri terhitung mulai tanggal <b>{formatIndonesianDate(penempatan.tanggalBerangkat)}</b> s.d. <b>{formatIndonesianDate(penempatan.tanggalRencanaTarik)}</b> di bawah pendampingan <b>{penempatan.guruPendamping || '-'}</b>:
         </p>
 
-        <table className="w-full text-[12pt] font-serif border border-slate-400 border-collapse">
+        <table className="w-full text-[12pt] font-serif border border-black border-collapse">
           <thead className="bg-slate-100">
             <tr>
-              <th className="border border-slate-400 px-2 py-1 w-9 text-center">No</th>
-              <th className="border border-slate-400 px-2 py-1 text-left">NIS</th>
-              <th className="border border-slate-400 px-2 py-1 text-left">Nama Siswa</th>
-              <th className="border border-slate-400 px-2 py-1 text-left">ID Penempatan</th>
+              <th className="border border-black px-2 py-1 w-9 text-center">No</th>
+              <th className="border border-black px-2 py-1 text-left">NIS</th>
+              <th className="border border-black px-2 py-1 text-left">Nama Siswa</th>
+              <th className="border border-black px-2 py-1 text-left">ID Penempatan</th>
             </tr>
           </thead>
           <tbody>
             {(groupPeers.length > 0 ? groupPeers : [penempatan]).map((s, idx) => (
               <tr key={`${s.id || 'peer'}_${idx}`}>
-                <td className="border border-slate-400 px-2 py-1 text-center">{idx + 1}</td>
-                <td className="border border-slate-400 px-2 py-1 font-serif tabular-nums">{formatNisVisual(s.nis)}</td>
-                <td className="border border-slate-400 px-2 py-1 font-semibold">{s.namaSiswa}</td>
-                <td className="border border-slate-400 px-2 py-1 font-serif tabular-nums">{s.idPenempatan}</td>
+                <td className="border border-black px-2 py-1 text-center">{idx + 1}</td>
+                <td className="border border-black px-2 py-1 font-serif tabular-nums">{formatNisVisual(s.nis)}</td>
+                <td className="border border-black px-2 py-1 font-bold">{s.namaSiswa}</td>
+                <td className="border border-black px-2 py-1 font-serif tabular-nums">{s.idPenempatan}</td>
               </tr>
             ))}
           </tbody>
@@ -547,36 +612,65 @@ export const DocumentBodyRenderer: React.FC<{
           Demikian surat pengantaran dan berita acara serah terima ini dibuat untuk dipergunakan sebagaimana mestinya. Atas bimbingan dan kerjasamanya kami ucapkan terima kasih.
         </p>
 
-        <div className="flex justify-between items-end gap-4 pt-5 font-serif text-[12pt] print-avoid-break">
-          <div className="text-center">
+        <div className="grid grid-cols-3 items-stretch gap-4 pt-5 font-serif text-[12pt] print-avoid-break">
+          <div className="flex flex-col items-center text-center">
             <div>Diterima Oleh,</div>
-            <div className="font-semibold">Pimpinan / Pembimbing DUDI</div>
-            <div className="h-14" />
-            <div className="font-bold underline">{resolvedDudiSignName}</div>
-            <div className="text-[10.5pt] text-slate-600">{penempatan.namaDudi}</div>
+            <div className="font-bold">Pimpinan / Pembimbing DUDI</div>
+            <div className="h-[88px] shrink-0 flex items-center justify-center py-1">
+              {normalizeMetodeTtdDudiValue(dudiDetail?.metodeTtdDudi) === 'QR Code Digital' ? (
+                <QrCodeSvg
+                  value={buildOfficialQrSignaturePayload({
+                    nis: penempatan.nis,
+                    idPenempatan: penempatan.idPenempatan,
+                    docTitle: 'PENGANTARAN PKL',
+                    nomorSurat,
+                    signerName: resolvedDudiSignName,
+                    signerTitle: 'Pimpinan / Pembimbing DUDI',
+                    dudiName: penempatan.namaDudi,
+                  })}
+                  size={60}
+                />
+              ) : null}
+            </div>
+            <div className="mt-auto">
+              <div className="font-bold underline">{resolvedDudiSignName}</div>
+              <div className="text-[10.5pt] text-black">{penempatan.namaDudi}</div>
+            </div>
           </div>
 
-          <QrCodeSvg
-            value={resolvedDudiMaps}
-            size={72}
-            label="QR Lokasi Maps"
-            emptyText="Link Maps belum diisi"
-          />
+          <div className="flex items-center justify-center">
+            <QrCodeSvg
+              value={resolvedDudiMaps}
+              size={72}
+              label="QR Lokasi Maps"
+              emptyText="Link Maps belum diisi"
+            />
+          </div>
 
-          <div className="text-center">
+          <div className="flex flex-col items-center text-center">
             <div>Yang Menyerahkan,</div>
-            <div className="font-semibold">Guru Pendamping Sekolah</div>
-            <div className="h-14" />
-            <div className="font-bold underline">{penempatan.guruPendamping || '..........................................'}</div>
-            <div className="text-[10.5pt] text-slate-600">SMK PGRI 2 Ponorogo</div>
+            <div className="font-bold">Guru Pendamping Sekolah</div>
+            <div className="h-[88px] shrink-0" />
+            <div className="mt-auto">
+              <div className="font-bold underline">{penempatan.guruPendamping || '..........................................'}</div>
+              <div className="text-[10.5pt] text-black">SMK PGRI 2 Ponorogo</div>
+            </div>
           </div>
         </div>
+        </div>
+
+        <OfficialDocumentFooter
+          documentId={buildOfficialDocumentId('ANTAR', activeYear, nomorSurat, penempatan.idPenempatan || penempatan.nis, penempatan.namaDudi)}
+          docCode={`No : ${nomorSurat}`}
+          className="mt-auto pt-4"
+        />
       </div>
     );
   }
 
   return (
-    <div className="space-y-3 text-[12pt] font-serif leading-[1.35]">
+    <div className="flex-1 flex flex-col justify-between text-[12pt] font-serif text-black leading-[1.35]">
+      <div className="space-y-3">
       <div className="flex justify-between gap-4 font-serif text-[12pt]">
         <div>
           <div>Nomor : {nomorSurat}</div>
@@ -597,22 +691,22 @@ export const DocumentBodyRenderer: React.FC<{
         Sehubungan dengan berakhirnya masa pelaksanaan Praktik Kerja Industri (PKL) siswa SMK PGRI 2 Ponorogo Tahun Ajaran {activeYear} (rencana tanggal selesai: <b>{formatIndonesianDate(penempatan.tanggalRencanaTarik, tanggalSurat)}</b>), kami menugaskan <b>{penempatan.guruPendamping || '-'}</b> untuk melakukan penarikan resmi peserta didik berikut:
       </p>
 
-      <table className="w-full text-[12pt] font-serif border border-slate-400 border-collapse">
+      <table className="w-full text-[12pt] font-serif border border-black border-collapse">
         <thead className="bg-slate-100">
           <tr>
-            <th className="border border-slate-400 px-2 py-1 w-9 text-center">No</th>
-            <th className="border border-slate-400 px-2 py-1 text-left">NIS</th>
-            <th className="border border-slate-400 px-2 py-1 text-left">Nama Siswa</th>
-            <th className="border border-slate-400 px-2 py-1 text-left">Periode PKL</th>
+            <th className="border border-black px-2 py-1 w-9 text-center">No</th>
+            <th className="border border-black px-2 py-1 text-left">NIS</th>
+            <th className="border border-black px-2 py-1 text-left">Nama Siswa</th>
+            <th className="border border-black px-2 py-1 text-left">Periode PKL</th>
           </tr>
         </thead>
         <tbody>
           {(groupPeers.length > 0 ? groupPeers : [penempatan]).map((s, idx) => (
             <tr key={`${s.id || 'pull'}_${idx}`}>
-              <td className="border border-slate-400 px-2 py-1 text-center">{idx + 1}</td>
-              <td className="border border-slate-400 px-2 py-1 font-serif tabular-nums">{formatNisVisual(s.nis)}</td>
-              <td className="border border-slate-400 px-2 py-1 font-semibold">{s.namaSiswa}</td>
-              <td className="border border-slate-400 px-2 py-1">
+              <td className="border border-black px-2 py-1 text-center">{idx + 1}</td>
+              <td className="border border-black px-2 py-1 font-serif tabular-nums">{formatNisVisual(s.nis)}</td>
+              <td className="border border-black px-2 py-1 font-bold">{s.namaSiswa}</td>
+              <td className="border border-black px-2 py-1">
                 {formatIndonesianDateRange(s.tanggalBerangkat, s.tanggalRencanaTarik)}
               </td>
             </tr>
@@ -624,30 +718,58 @@ export const DocumentBodyRenderer: React.FC<{
         Kami mengucapkan terima kasih sebesar-besarnya atas bimbingan, ilmu, dan kesempatan yang telah diberikan kepada siswa kami. Apabila selama pelaksanaan terdapat kekhilafan dari siswa kami, kami mohon maaf yang sebesar-besarnya.
       </p>
 
-      <div className="flex justify-between items-end gap-4 pt-5 font-serif text-[12pt] print-avoid-break">
-        <div className="text-center">
+      <div className="grid grid-cols-3 items-stretch gap-4 pt-5 font-serif text-[12pt] print-avoid-break">
+        <div className="flex flex-col items-center text-center">
           <div>Diserahkan Kembali Oleh,</div>
-          <div className="font-semibold">Pimpinan / Pembimbing DUDI</div>
-          <div className="h-14" />
-          <div className="font-bold underline">{resolvedDudiSignName}</div>
-          <div className="text-[10.5pt] text-slate-600">{penempatan.namaDudi}</div>
+          <div className="font-bold">Pimpinan / Pembimbing DUDI</div>
+          <div className="h-[88px] shrink-0 flex items-center justify-center py-1">
+            {normalizeMetodeTtdDudiValue(dudiDetail?.metodeTtdDudi) === 'QR Code Digital' ? (
+              <QrCodeSvg
+                value={buildOfficialQrSignaturePayload({
+                  nis: penempatan.nis,
+                  idPenempatan: penempatan.idPenempatan,
+                  docTitle: 'PENARIKAN PKL',
+                  nomorSurat,
+                  signerName: resolvedDudiSignName,
+                  signerTitle: 'Pimpinan / Pembimbing DUDI',
+                  dudiName: penempatan.namaDudi,
+                })}
+                size={60}
+              />
+            ) : null}
+          </div>
+          <div className="mt-auto">
+            <div className="font-bold underline">{resolvedDudiSignName}</div>
+            <div className="text-[10.5pt] text-black">{penempatan.namaDudi}</div>
+          </div>
         </div>
 
-        <QrCodeSvg
-          value={resolvedDudiMaps}
-          size={72}
-          label="QR Lokasi Maps"
-          emptyText="Link Maps belum diisi"
-        />
+        <div className="flex items-center justify-center">
+          <QrCodeSvg
+            value={resolvedDudiMaps}
+            size={72}
+            label="QR Lokasi Maps"
+            emptyText="Link Maps belum diisi"
+          />
+        </div>
 
-        <div className="text-center">
+        <div className="flex flex-col items-center text-center">
           <div>Menarik / Mengetahui,</div>
-          <div className="font-semibold">Kepala SMK PGRI 2 Ponorogo</div>
-          <div className="h-14" />
-          <div className="font-bold underline">{kepalaSekolah || '.........................................'}</div>
-          <div className="text-[10.5pt] text-slate-600">SMK PGRI 2 Ponorogo</div>
+          <div className="font-bold">Kepala SMK PGRI 2 Ponorogo</div>
+          <div className="h-[88px] shrink-0" />
+          <div className="mt-auto">
+            <div className="font-bold underline">{kepalaSekolah || '.........................................'}</div>
+            <div className="text-[10.5pt] text-black">SMK PGRI 2 Ponorogo</div>
+          </div>
         </div>
       </div>
+      </div>
+
+      <OfficialDocumentFooter
+        documentId={buildOfficialDocumentId('TARIK', activeYear, nomorSurat, penempatan.idPenempatan || penempatan.nis, penempatan.namaDudi)}
+        docCode={`No : ${nomorSurat}`}
+        className="mt-auto pt-4"
+      />
     </div>
   );
 };

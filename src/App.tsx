@@ -8,6 +8,7 @@ import { IndexedDbSheetCache } from './core/cache/IndexedDbSheetCache';
 import {
   getStoredAdminSession,
   clearAdminSession,
+  LocalAccountAuthService,
   AdminSessionUser,
 } from './core/auth/LocalAccountAuthService';
 import {
@@ -44,6 +45,11 @@ const DocumentHubPage = lazy(() =>
 );
 const DudiMonitoringRecapPage = lazy(() =>
   import('./ui/DudiMonitoringRecapPage').then((m) => ({ default: m.DudiMonitoringRecapPage }))
+);
+const DigitalRaportVerificationPage = lazy(() =>
+  import('./ui/DigitalRaportVerificationPage').then((m) => ({
+    default: m.DigitalRaportVerificationPage,
+  }))
 );
 
 const UI_SESSION_KEY = 'hubin_ui_session';
@@ -119,6 +125,18 @@ function resolveInitialUiState() {
     initialAppMode = 'admin';
   }
 
+  const searchParams =
+    typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+  const isRaportVerifyMode = searchParams?.get('verify') === 'raport';
+  const qsTab = searchParams?.get('tab');
+  const initialVerifyTarget = isRaportVerifyMode
+    ? {
+        nis: searchParams?.get('nis') || '',
+        id: searchParams?.get('id') || '',
+        tab: (qsTab === 'sertifikat' ? 'sertifikat' : 'raport') as 'raport' | 'sertifikat',
+      }
+    : null;
+
   if (initialUser && !isModuleAllowedForRole(initialModule, initialRole)) {
     initialModule = getDefaultModuleForRole(initialRole);
   }
@@ -129,6 +147,8 @@ function resolveInitialUiState() {
     initialAppMode,
     initialModule,
     initialPortal,
+    isRaportVerifyMode,
+    initialVerifyTarget,
   };
 }
 
@@ -155,6 +175,11 @@ export default function App() {
   const [currentModule, setCurrentModule] = useState<string>(initialState.initialModule);
   const [userRole, setUserRole] = useState<UserRole>(initialState.initialRole);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
+  const [verifyTarget, setVerifyTarget] = useState<{
+    nis?: string;
+    id?: string;
+    tab?: 'raport' | 'sertifikat';
+  } | null>(initialState.initialVerifyTarget);
 
   const modals = useGlobalModals(initialState.initialPortal);
 
@@ -201,6 +226,7 @@ export default function App() {
   });
 
   useEffect(() => {
+    if (verifyTarget) return;
     writeSavedUiSession({
       appMode,
       currentModule,
@@ -230,7 +256,38 @@ export default function App() {
         window.location.hash = targetHash;
       }
     }
-  }, [appMode, currentModule, userRole, currentUser, modals.activePortal]);
+  }, [appMode, currentModule, userRole, currentUser, modals.activePortal, verifyTarget]);
+
+  const handleOpenCertificateVerify = useCallback(
+    (nis: string, idPenempatan?: string, tab: 'raport' | 'sertifikat' = 'sertifikat') => {
+      const next = { nis, id: idPenempatan || '', tab };
+      setVerifyTarget(next);
+      if (typeof window !== 'undefined') {
+        const qs = new URLSearchParams();
+        qs.set('verify', 'raport');
+        if (nis) qs.set('nis', nis);
+        if (idPenempatan) qs.set('id', idPenempatan);
+        qs.set('tab', tab);
+        try {
+          window.history.replaceState(null, '', `/?${qs.toString()}`);
+        } catch {
+          // ignore history restrictions
+        }
+      }
+    },
+    []
+  );
+
+  const handleBackToLandingFromVerify = useCallback(() => {
+    setVerifyTarget(null);
+    if (typeof window !== 'undefined') {
+      try {
+        window.history.replaceState(null, '', '/#/');
+      } catch {
+        // ignore
+      }
+    }
+  }, []);
 
   useEffect(() => {
     const initialCfg = googleClient.getConfig();
@@ -250,6 +307,16 @@ export default function App() {
     if (savedSession?.user) {
       setCurrentUser(savedSession.user);
       setUserRole(savedSession.user.role);
+      void LocalAccountAuthService.verifyBackendSession().then(({ valid, user }) => {
+        if (!valid) {
+          clearSavedUiSession();
+          setCurrentUser(null);
+          setAppMode('landing');
+        } else if (user) {
+          setCurrentUser(user);
+          setUserRole(user.role as UserRole);
+        }
+      });
     } else {
       setCurrentUser(null);
       setAppMode('landing');
@@ -356,6 +423,7 @@ export default function App() {
   };
 
   const handleLogout = async () => {
+    await LocalAccountAuthService.logoutBackendSession();
     clearAdminSession();
     try {
       const { signOutFirebaseAdmin } = await import('./core/auth/GoogleAuthService');
@@ -540,6 +608,11 @@ export default function App() {
           onOpenSimulator={() => modals.openModal('simulator')}
           onOpenGas={() => modals.openModal('gas')}
           onOpenSheetConfig={() => modals.openModal('sheet_config')}
+          onOpenRaportCriteria={
+            userRole === 'SuperAdmin' || userRole === 'Hubin' || userRole === 'Pokja'
+              ? () => modals.openModal('raport_criteria')
+              : undefined
+          }
         />
       </Suspense>
     );
@@ -557,7 +630,25 @@ export default function App() {
       <AppleToastContainer />
       <OfflineIndicator />
 
-      {requiresMobileInstallGate &&
+      {verifyTarget ? (
+        <Suspense
+          fallback={
+            <div className="min-h-screen flex flex-col items-center justify-center gap-3 bg-slate-50 text-slate-600">
+              <RefreshCw className="w-6 h-6 animate-spin text-blue-600" />
+              <span className="text-xs font-semibold">
+                Memuat Verifikasi Raport &amp; Sertifikat Digital...
+              </span>
+            </div>
+          }
+        >
+          <DigitalRaportVerificationPage
+            initialNis={verifyTarget.nis}
+            initialId={verifyTarget.id}
+            initialTab={verifyTarget.tab}
+            onBackToLanding={handleBackToLandingFromVerify}
+          />
+        </Suspense>
+      ) : requiresMobileInstallGate &&
       ((appMode === 'admin' && currentUser) || modals.activeOverlay === 'login') ? (
         <PWAInstallGate
           targetTitle="Portal Pengelola Hubin"
@@ -577,6 +668,7 @@ export default function App() {
           onOpenLogin={() => modals.openModal('login')}
           onOpenPengajuan={() => modals.openModal('student_wizard')}
           onOpenMonitoring={() => modals.openModal('teacher_monitoring')}
+          onOpenCertificateVerify={handleOpenCertificateVerify}
           currentUser={currentUser}
           onGoToDashboard={() => setAppMode('admin')}
           activeYear={configSnapshot.activeYear}
@@ -611,6 +703,7 @@ export default function App() {
               onOpenSheetConfig={() => modals.openModal('sheet_config')}
               onOpenTemplateManager={() => modals.openModal('template_manager')}
               onOpenAccountManager={() => modals.openModal('account')}
+              onOpenRaportCriteria={() => modals.openModal('raport_criteria')}
               isOpenMobile={isMobileSidebarOpen}
               onCloseMobile={() => setIsMobileSidebarOpen(false)}
             />

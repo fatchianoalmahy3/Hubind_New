@@ -68,6 +68,18 @@ export function composePerizinanWaMessage(params: {
       : '',
   ].filter(Boolean);
 
+  const isPerizinanLeave =
+    !row?.noPengajuan && Boolean(row?.noPerizinan || row?.statusIzinOrtu);
+  const alasanIzin =
+    row?.alasanIzin && row.alasanIzin !== '-'
+      ? `• Keterangan / Alasan: ${row.alasanIzin}`
+      : '';
+
+  const fullDetails = [...baseDetails];
+  if (alasanIzin) {
+    fullDetails.push(alasanIzin);
+  }
+
   if (recipientType === 'kakomli') {
     return [
       `Yth. Bapak/Ibu ${kakomliName || 'Ketua Kompetensi Keahlian'}`,
@@ -75,11 +87,15 @@ export function composePerizinanWaMessage(params: {
       'SMK PGRI 2 Ponorogo',
       '',
       'Dengan hormat,',
-      'Kami informasikan penerbitan berkas Surat Permohonan / Perizinan PKL peserta didik jurusan Anda:',
+      isPerizinanLeave
+        ? 'Kami sampaikan pemberitahuan perizinan tidak masuk PKL peserta didik jurusan Anda:'
+        : 'Kami informasikan penerbitan berkas Surat Permohonan / Perizinan PKL peserta didik jurusan Anda:',
       '',
-      ...baseDetails,
+      ...fullDetails,
       '',
-      'Mohon dapat dipantau & dikoordinasikan bersama siswa/orang tua terkait tindak lanjut konfirmasi DUDI.',
+      isPerizinanLeave
+        ? 'Mohon dapat dicatat dalam pemantauan kehadiran & dikoordinasikan dengan Guru Pendamping terkait.'
+        : 'Mohon dapat dipantau & dikoordinasikan bersama siswa/orang tua terkait tindak lanjut konfirmasi DUDI.',
       '',
       'Hormat kami,',
       'Pokja Hubin SMK PGRI 2 Ponorogo',
@@ -94,11 +110,15 @@ export function composePerizinanWaMessage(params: {
     'di Tempat',
     '',
     'Dengan hormat,',
-    'Kami dari Pokja Hubin SMK PGRI 2 Ponorogo menyampaikan surat permohonan & konfirmasi Perizinan PKL peserta didik kami:',
+    isPerizinanLeave
+      ? 'Kami dari Pokja Hubin SMK PGRI 2 Ponorogo menyampaikan surat pemberitahuan izin tidak masuk PKL peserta didik kami:'
+      : 'Kami dari Pokja Hubin SMK PGRI 2 Ponorogo menyampaikan surat permohonan & konfirmasi Perizinan PKL peserta didik kami:',
     '',
-    ...baseDetails,
+    ...fullDetails,
     '',
-    'Mohon konfirmasi kesediaan penempatan PKL dari pihak Bapak/Ibu. Atas perhatian dan kerjasamanya kami ucapkan terima kasih.',
+    isPerizinanLeave
+      ? 'Demikian pemberitahuan perizinan ini kami sampaikan. Atas pengertian dan kerjasamanya kami ucapkan terima kasih.'
+      : 'Mohon konfirmasi kesediaan penempatan PKL dari pihak Bapak/Ibu. Atas perhatian dan kerjasamanya kami ucapkan terima kasih.',
     '',
     'Hormat kami,',
     'Pokja Hubin SMK PGRI 2 Ponorogo',
@@ -403,7 +423,10 @@ export const PerizinanWaModal: React.FC<PerizinanWaModalProps> = ({
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={() => {
-                  if (state.recipientType === 'dudi' && state.row?.id) {
+                  const isLeaveRow =
+                    !state.row?.noPengajuan &&
+                    Boolean(state.row?.noPerizinan || state.row?.statusIzinOrtu);
+                  if (!isLeaveRow && state.recipientType === 'dudi' && state.row?.id) {
                     PengajuanService.getInstance()
                       .markSuratSentToday(state.row.id, state.row.noSuratPermohonan, {
                         silentToast: true,
@@ -416,9 +439,9 @@ export const PerizinanWaModal: React.FC<PerizinanWaModalProps> = ({
                       ? 'Membuka WhatsApp DUDI'
                       : 'Membuka WhatsApp Kakomli',
                     'success',
-                    `Mengirim surat permohonan ${state.row.namaSiswa} ke ${
-                      state.recipientType === 'dudi' ? state.dudiName : state.kakomliName
-                    }.`
+                    `Mengirim ${isLeaveRow ? 'pemberitahuan izin' : 'surat permohonan'} ${
+                      state.row.namaSiswa
+                    } ke ${state.recipientType === 'dudi' ? state.dudiName : state.kakomliName}.`
                   );
                   setState((p) => ({ ...p, isOpen: false }));
                 }}

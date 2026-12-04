@@ -17,6 +17,17 @@ import {
 } from './serverSheetCache';
 import { tryFetchBatchSheetsViaApiV4 } from './sheetsApiV4Client';
 import { tryWriteSheetViaApiV4 } from './sheetsApiV4Write';
+import {
+  getSharedBatchSheetCache,
+  getSharedSheetCache,
+  invalidateSharedSheetCache,
+  setSharedSheetCache,
+} from './redisSharedLayer';
+
+const ALLOWED_GAS_HOSTNAMES = new Set([
+  'script.google.com',
+  'script.googleusercontent.com',
+]);
 
 export function validateGasUrl(rawUrl: string): string {
   const trimmed = normalizeServerGasUrl(rawUrl);
@@ -26,35 +37,57 @@ export function validateGasUrl(rawUrl: string): string {
       'Endpoint URL Cloud Server belum diatur oleh Admin Hubin untuk akses portal publik.'
     );
   }
-  if (!/^https?:\/\//i.test(trimmed)) {
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
     throw new PortalConfigError(
       'GAS_INVALID_URL',
-      'Endpoint URL Cloud Server tidak valid. Harus diawali https://...',
-      502
+      'Endpoint URL Cloud Server tidak valid. Harus berupa URL https://script.google.com/.../exec',
+      400
     );
   }
-  if (/script\.google\.com\/home\/projects\//i.test(trimmed) || /\/edit(\?|$|#)/i.test(trimmed)) {
+
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password) {
+    throw new PortalConfigError(
+      'GAS_INVALID_URL',
+      'Endpoint URL Cloud Server harus menggunakan protokol HTTPS resmi tanpa kredensial.',
+      400
+    );
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  if (!ALLOWED_GAS_HOSTNAMES.has(host)) {
+    throw new PortalConfigError(
+      'GAS_INVALID_URL',
+      'Host Endpoint Cloud Server tidak diizinkan. Hanya domain resmi script.google.com yang diperbolehkan.',
+      400
+    );
+  }
+
+  if (/script\.google\.com\/home\/projects\//i.test(trimmed) || /\/edit(\?|$|#)/i.test(parsed.pathname)) {
     throw new PortalConfigError(
       'GAS_INVALID_URL',
       'Link yang ditempel adalah link editor (/edit), bukan Endpoint URL aktif. Klik Deploy -> New deployment -> pilih Web app -> salin URL "/exec".',
-      502
+      400
     );
   }
-  if (/\/dev(\?|$)/i.test(trimmed)) {
+  if (/\/dev$/i.test(parsed.pathname)) {
     throw new PortalConfigError(
       'GAS_INVALID_URL',
       'Endpoint URL masih menggunakan "/dev" yang memerlukan login internal. Gunakan URL deployment resmi yang berakhiran "/exec" dengan akses publik.',
-      502
+      400
     );
   }
-  if (/script\.google\.com/i.test(trimmed) && !/\/exec(\?|$)/i.test(trimmed)) {
+  if (host === 'script.google.com' && !/\/exec$/i.test(parsed.pathname)) {
     throw new PortalConfigError(
       'GAS_INVALID_URL',
       'Endpoint URL Cloud Server harus berakhiran "/exec". Salin ulang URL resmi dari Konfigurasi Server.',
-      502
+      400
     );
   }
-  return trimmed;
+  return parsed.toString();
 }
 
 export function parseGasJsonSafely(rawText: string, sheetName: string, status: number): any {
@@ -142,6 +175,21 @@ export async function fetchLiveSheetViaGas(
   }
 
   const fetchPromise = (async (): Promise<{ rows: any[]; config: WorkspaceConfig }> => {
+    if (!forceRefresh) {
+      const l2Cached = await getSharedSheetCache(config.spreadsheetId, sheetName);
+      if (l2Cached) {
+        const l2Age = Date.now() - l2Cached.fetchedAt;
+        sheetCache.set(cacheKey, l2Cached);
+        if (l2Age < SHEET_CACHE_SOFT_TTL_MS) {
+          return { rows: l2Cached.data, config };
+        }
+        if (l2Age < SHEET_CACHE_STALE_MAX_MS) {
+          triggerBackgroundSheetRefresh(sheetName, cacheKey);
+          return { rows: l2Cached.data, config };
+        }
+      }
+    }
+
     const apiV4Batch = await tryFetchBatchSheetsViaApiV4(
       config.spreadsheetId,
       [sheetName],
@@ -151,6 +199,7 @@ export async function fetchLiveSheetViaGas(
     if (apiV4Batch && Array.isArray(apiV4Batch[sheetName])) {
       const rows = apiV4Batch[sheetName];
       sheetCache.set(cacheKey, { data: rows, fetchedAt: Date.now() });
+      void setSharedSheetCache(config.spreadsheetId, sheetName, rows, 60);
       return { rows, config };
     }
 
@@ -202,6 +251,7 @@ export async function fetchLiveSheetViaGas(
 
     const rows: any[] = Array.isArray(json?.data) ? json.data : Array.isArray(json) ? json : [];
     sheetCache.set(cacheKey, { data: rows, fetchedAt: Date.now() });
+    void setSharedSheetCache(config.spreadsheetId, sheetName, rows, 60);
     return { rows, config };
   })();
 
@@ -216,6 +266,11 @@ export async function fetchLiveSheetViaGas(
     }
   }
 }
+
+const inFlightBatchFetches = new Map<
+  string,
+  Promise<{ sheets: Record<string, any[]>; config: WorkspaceConfig }>
+>();
 
 export async function fetchBatchSheetsViaGas(
   sheetNames: string[],
@@ -271,88 +326,165 @@ export async function fetchBatchSheetsViaGas(
     return { sheets: sheetsResult, config };
   }
 
-  const apiV4Results = await tryFetchBatchSheetsViaApiV4(
-    config.spreadsheetId,
-    missingSheets,
-    optionalSheets,
-    forceRefresh
-  );
-  if (apiV4Results) {
-    const batchFetchedAt = Date.now();
-    for (const name of missingSheets) {
-      const rows = Array.isArray(apiV4Results[name]) ? apiV4Results[name] : [];
-      sheetsResult[name] = rows;
-      sheetCache.set(`${config.spreadsheetId}::${name}`, {
-        data: rows,
-        fetchedAt: batchFetchedAt,
-      });
+  const batchFlightKey = `${config.spreadsheetId}::${[...missingSheets].sort().join(',')}`;
+  if (!forceRefresh) {
+    const existingBatchFlight = inFlightBatchFetches.get(batchFlightKey);
+    if (existingBatchFlight) {
+      const joined = await existingBatchFlight;
+      return {
+        sheets: { ...joined.sheets, ...sheetsResult },
+        config: joined.config,
+      };
     }
-    return { sheets: sheetsResult, config };
   }
 
-  const gasUrl = validateGasUrl(config.gasDeployUrl);
+  const runBatchFetch = (async (): Promise<{ sheets: Record<string, any[]>; config: WorkspaceConfig }> => {
+    const batchResult: Record<string, any[]> = {};
+    let targetsToFetch = missingSheets;
 
-  if (missingSheets.length > 1) {
-    try {
-      const separator = gasUrl.includes('?') ? '&' : '?';
-      const bypassGasBatchCache =
-        forceRefresh || missingSheets.some((n) => wasRecentlyV4Written(config.spreadsheetId, n));
-      const freshSuffix = bypassGasBatchCache ? `&fresh=1&_ts=${Date.now()}` : '';
-      const batchUrl = `${gasUrl}${separator}action=BATCH_GET&sheets=${encodeURIComponent(
-        missingSheets.join(',')
-      )}&year=${encodeURIComponent(config.activeYear)}&spreadsheetId=${encodeURIComponent(
-        config.spreadsheetId
-      )}${freshSuffix}`;
-
-      const gasRes = await fetchWithRetry(
-        batchUrl,
-        {
-          method: 'GET',
-          headers: { Accept: 'application/json' },
-          redirect: 'follow',
-        },
-        { timeoutMs: 22_000, retries: 1, retryOnTimeout: true, baseDelayMs: 300 }
-      );
-
-      if (gasRes.ok) {
-        const rawText = await gasRes.text();
-        const json = parseGasJsonSafely(rawText, missingSheets.join(','), gasRes.status);
-        if (json?.status === 'success' && json?.sheets && typeof json.sheets === 'object') {
-          const batchFetchedAt = Date.now();
-          for (const name of missingSheets) {
-            const rows = Array.isArray(json.sheets[name]) ? json.sheets[name] : [];
-            sheetsResult[name] = rows;
-            sheetCache.set(`${config.spreadsheetId}::${name}`, {
-              data: rows,
-              fetchedAt: batchFetchedAt,
-            });
+    if (!forceRefresh) {
+      const l2Map = await getSharedBatchSheetCache(config.spreadsheetId, missingSheets);
+      const stillMissing: string[] = [];
+      const l2StaleSheets: string[] = [];
+      const l2CheckNow = Date.now();
+      for (const name of missingSheets) {
+        const hit = l2Map[name];
+        if (hit) {
+          const cacheKey = `${config.spreadsheetId}::${name}`;
+          sheetCache.set(cacheKey, hit);
+          const age = l2CheckNow - hit.fetchedAt;
+          if (age < SHEET_CACHE_SOFT_TTL_MS) {
+            batchResult[name] = hit.data;
+            continue;
           }
-          return { sheets: sheetsResult, config };
+          if (age < SHEET_CACHE_STALE_MAX_MS) {
+            batchResult[name] = hit.data;
+            if (!isBackgroundRevalidationActive(cacheKey)) {
+              l2StaleSheets.push(name);
+            }
+            continue;
+          }
         }
+        stillMissing.push(name);
       }
-    } catch (err) {
-      if (err instanceof PortalConfigError && err.code === 'GAS_TIMEOUT') {
-        throw err;
+
+      if (l2StaleSheets.length > 0) {
+        const staleKeys = l2StaleSheets.map((n) => `${config.spreadsheetId}::${n}`);
+        const lockTs = Date.now();
+        staleKeys.forEach((k) => inFlightBackgroundRevalidations.set(k, lockTs));
+        void fetchBatchSheetsViaGas(l2StaleSheets, optionalSheets, true)
+          .catch(() => {})
+          .finally(() => {
+            staleKeys.forEach((k) => inFlightBackgroundRevalidations.delete(k));
+          });
+      }
+
+      targetsToFetch = stillMissing;
+      if (targetsToFetch.length === 0) {
+        return { sheets: batchResult, config };
       }
     }
-  }
 
-  await Promise.all(
-    missingSheets.map(async (name) => {
+    const apiV4Results = await tryFetchBatchSheetsViaApiV4(
+      config.spreadsheetId,
+      targetsToFetch,
+      optionalSheets,
+      forceRefresh
+    );
+    if (apiV4Results) {
+      const batchFetchedAt = Date.now();
+      for (const name of targetsToFetch) {
+        const rows = Array.isArray(apiV4Results[name]) ? apiV4Results[name] : [];
+        batchResult[name] = rows;
+        sheetCache.set(`${config.spreadsheetId}::${name}`, {
+          data: rows,
+          fetchedAt: batchFetchedAt,
+        });
+        void setSharedSheetCache(config.spreadsheetId, name, rows, 60);
+      }
+      return { sheets: batchResult, config };
+    }
+
+    const gasUrl = validateGasUrl(config.gasDeployUrl);
+
+    if (targetsToFetch.length > 1) {
       try {
-        const res = await fetchLiveSheetViaGas(name, forceRefresh);
-        sheetsResult[name] = res.rows;
+        const separator = gasUrl.includes('?') ? '&' : '?';
+        const bypassGasBatchCache =
+          forceRefresh || targetsToFetch.some((n) => wasRecentlyV4Written(config.spreadsheetId, n));
+        const freshSuffix = bypassGasBatchCache ? `&fresh=1&_ts=${Date.now()}` : '';
+        const batchUrl = `${gasUrl}${separator}action=BATCH_GET&sheets=${encodeURIComponent(
+          targetsToFetch.join(',')
+        )}&year=${encodeURIComponent(config.activeYear)}&spreadsheetId=${encodeURIComponent(
+          config.spreadsheetId
+        )}${freshSuffix}`;
+
+        const gasRes = await fetchWithRetry(
+          batchUrl,
+          {
+            method: 'GET',
+            headers: { Accept: 'application/json' },
+            redirect: 'follow',
+          },
+          { timeoutMs: 20_000, retries: 1, retryOnTimeout: true, baseDelayMs: 300, totalBudgetMs: 24_000 }
+        );
+
+        if (gasRes.ok) {
+          const rawText = await gasRes.text();
+          const json = parseGasJsonSafely(rawText, targetsToFetch.join(','), gasRes.status);
+          if (json?.status === 'success' && json?.sheets && typeof json.sheets === 'object') {
+            const batchFetchedAt = Date.now();
+            for (const name of targetsToFetch) {
+              const rows = Array.isArray(json.sheets[name]) ? json.sheets[name] : [];
+              batchResult[name] = rows;
+              sheetCache.set(`${config.spreadsheetId}::${name}`, {
+                data: rows,
+                fetchedAt: batchFetchedAt,
+              });
+              void setSharedSheetCache(config.spreadsheetId, name, rows, 60);
+            }
+            return { sheets: batchResult, config };
+          }
+        }
       } catch (err) {
-        if (optionalSheets.has(name)) {
-          sheetsResult[name] = [];
-        } else {
+        if (err instanceof PortalConfigError && err.code === 'GAS_TIMEOUT') {
           throw err;
         }
       }
-    })
-  );
+    }
 
-  return { sheets: sheetsResult, config };
+    await Promise.all(
+      targetsToFetch.map(async (name) => {
+        try {
+          const res = await fetchLiveSheetViaGas(name, forceRefresh);
+          batchResult[name] = res.rows;
+        } catch (err) {
+          if (optionalSheets.has(name)) {
+            batchResult[name] = [];
+          } else {
+            throw err;
+          }
+        }
+      })
+    );
+
+    return { sheets: batchResult, config };
+  })();
+
+  if (!forceRefresh) {
+    inFlightBatchFetches.set(batchFlightKey, runBatchFetch);
+  }
+  try {
+    const resolved = await runBatchFetch;
+    return {
+      sheets: { ...sheetsResult, ...resolved.sheets },
+      config: resolved.config,
+    };
+  } finally {
+    if (inFlightBatchFetches.get(batchFlightKey) === runBatchFetch) {
+      inFlightBatchFetches.delete(batchFlightKey);
+    }
+  }
 }
 
 export async function fetchMasterSiswaRows(forceRefresh = false): Promise<{
@@ -488,6 +620,7 @@ export async function writeLiveSheetViaGas(
       markSheetV4Written(config.spreadsheetId, dep);
       invalidateSheetCacheEntry(config.spreadsheetId, dep);
     }
+    void invalidateSharedSheetCache(config.spreadsheetId, [sheetName]);
     return apiV4WriteReceipt;
   }
 
@@ -507,8 +640,19 @@ export async function writeLiveSheetViaGas(
   let gasRes!: globalThis.Response;
   let rawText = '';
   let json: any = {};
+  const gasWriteStartedAt = Date.now();
+  const MAX_GAS_WRITE_BUDGET_MS = 23_000;
 
   for (let attempt = 0; attempt <= 2; attempt++) {
+    const remainingBudget = MAX_GAS_WRITE_BUDGET_MS - (Date.now() - gasWriteStartedAt);
+    if (attempt > 0 && remainingBudget <= 3_000) {
+      throw new PortalConfigError(
+        'SERVICE_BUSY',
+        `Antrean tulis ke Cloud Server [${sheetName}] sedang padat. Silakan coba lagi beberapa detik.`,
+        503
+      );
+    }
+    const attemptTimeout = Math.max(4_000, Math.min(18_000, remainingBudget));
     try {
       gasRes = await fetchWithTimeout(
         gasUrl,
@@ -518,19 +662,19 @@ export async function writeLiveSheetViaGas(
           redirect: 'follow',
           body: postBody,
         },
-        20_000
+        attemptTimeout
       );
     } catch (err: any) {
       if (err instanceof PortalConfigError) {
-        if (err.code === 'GAS_TIMEOUT' && attempt < 2) {
-          const jitter = 350 + Math.floor(Math.random() * 750);
+        if (err.code === 'GAS_TIMEOUT' && attempt < 2 && MAX_GAS_WRITE_BUDGET_MS - (Date.now() - gasWriteStartedAt) > 5_000) {
+          const jitter = 350 + Math.floor(Math.random() * 650);
           await new Promise((r) => setTimeout(r, jitter));
           continue;
         }
         throw err;
       }
-      if (attempt < 2) {
-        const jitter = 350 + Math.floor(Math.random() * 750);
+      if (attempt < 2 && MAX_GAS_WRITE_BUDGET_MS - (Date.now() - gasWriteStartedAt) > 5_000) {
+        const jitter = 350 + Math.floor(Math.random() * 650);
         await new Promise((r) => setTimeout(r, jitter));
         continue;
       }
@@ -553,10 +697,19 @@ export async function writeLiveSheetViaGas(
       errMsgLower.includes('terlalu banyak') ||
       errMsgLower.includes('exceeded maximum execution time');
 
-    if (isTransientGasLock && attempt < 2) {
-      const jitter = 400 + Math.floor(Math.random() * 850);
-      await new Promise((r) => setTimeout(r, jitter));
-      continue;
+    if (isTransientGasLock) {
+      if (attempt < 2 && MAX_GAS_WRITE_BUDGET_MS - (Date.now() - gasWriteStartedAt) > 5_000) {
+        const jitter = 450 + Math.floor(Math.random() * 850);
+        await new Promise((r) => setTimeout(r, jitter));
+        continue;
+      }
+      if (gasRes.status === 429 || gasRes.status === 503 || errMsgLower.includes('lock') || errMsgLower.includes('terlalu banyak')) {
+        throw new PortalConfigError(
+          'SERVICE_BUSY',
+          `Cloud Server sedang memproses antrean padat untuk [${sheetName}]. Silakan tunggu beberapa detik lalu coba kembali.`,
+          503
+        );
+      }
     }
     break;
   }
@@ -591,6 +744,7 @@ export async function writeLiveSheetViaGas(
   for (const dep of getDependentSheets(sheetName)) {
     invalidateSheetCacheEntry(config.spreadsheetId, dep);
   }
+  void invalidateSharedSheetCache(config.spreadsheetId, [sheetName]);
 
   return {
     verified: json?.verified !== false,

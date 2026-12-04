@@ -452,6 +452,7 @@ export const TeacherMonitoringPortal: React.FC<TeacherMonitoringPortalProps> = (
               onCancelEditGradeFor={m.cancelEditGradeFor}
               onUpdateGradeEditDraftFor={m.updateGradeEditDraftFor}
               onSaveEditedGradesFor={m.handleSaveEditedGradesFor}
+              onVerifiedDudiPic={m.updateVerifiedDudiPic}
               onChangeDudiPemimpin={(val) => {
                 m.setDudiPemimpin(val);
                 m.setFormError('');

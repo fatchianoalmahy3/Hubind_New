@@ -1,8 +1,13 @@
 import { UserRole } from '../types/schema';
 import { GoogleSheetClient } from '../GoogleSheetClient';
-import { safeFetchJson, isBackendProxyUnavailableError, validateGasDeployUrl } from '../utils/safeFetchJson';
+import {
+  safeFetchJson,
+  isBackendProxyUnavailableError,
+  validateGasDeployUrl,
+} from '../utils/safeFetchJson';
 
 export const ADMIN_SESSION_STORAGE_KEY = 'hubin_admin_session_v1';
+export const COOKIE_SESSION_MARKER = '__cookie_session__';
 export const MASTER_AKUN_SHEET_NAME = 'Master_Akun';
 export const MASTER_AKUN_HEADERS = [
   'ID',
@@ -45,7 +50,8 @@ export interface AdminSessionUser {
 
 export interface StoredAdminSession {
   user: AdminSessionUser;
-  sessionToken: string;
+  authMode: 'cookie' | 'gas';
+  token?: string;
   expiresAt: number;
 }
 
@@ -57,75 +63,6 @@ export const ROLE_TITLE_MAP: Record<ManagedAdminRole, string> = {
   Pokja: 'Tim Pokja Hubin & Pendamping PKL',
   Kakomli: 'Ketua Konsentrasi Keahlian (Kakomli)',
 };
-
-export interface DefaultAccountDefinition {
-  id: string;
-  username: string;
-  defaultPassword: string;
-  passwordHash: string;
-  role: ManagedAdminRole;
-  namaLengkap: string;
-  jabatan: string;
-}
-
-// Pre-computed deterministic salted SHA-256 hashes (format: sha256$<salt>$<hex>)
-// Matches node:crypto and browser SubtleCrypto sha256(`${salt}:${password}`)
-export const DEFAULT_ADMIN_ACCOUNTS: DefaultAccountDefinition[] = [
-  {
-    id: 'AKN-SUPERADMIN',
-    username: 'superadmin',
-    defaultPassword: 'SuperAdmin@2026',
-    passwordHash: 'sha256$superadmin_salt_2026$dbb9ccce169f030c19565e456f0c9a850c3d5d901f29976d3327acf4c1b02d86',
-    role: 'SuperAdmin',
-    namaLengkap: 'Super Admin Sistem',
-    jabatan: ROLE_TITLE_MAP.SuperAdmin,
-  },
-  {
-    id: 'AKN-HUBIN',
-    username: 'hubin',
-    defaultPassword: 'Hubin@2026',
-    passwordHash: 'sha256$hubin_salt_2026$b23210b83e9f6351a2e22d1f1fd581303f14a55f641c0d9435238c849f83ebdf',
-    role: 'Hubin',
-    namaLengkap: 'Admin Pokja Hubin',
-    jabatan: ROLE_TITLE_MAP.Hubin,
-  },
-  {
-    id: 'AKN-KEPSEK',
-    username: 'kepsek',
-    defaultPassword: 'Kepsek@2026',
-    passwordHash: 'sha256$kepsek_salt_2026$706c596815cfed8b16a3f039660fd2bd091b03c5967e28fe24d936c81d484d30',
-    role: 'Kepsek',
-    namaLengkap: 'Kepala Sekolah',
-    jabatan: ROLE_TITLE_MAP.Kepsek,
-  },
-  {
-    id: 'AKN-WAKA',
-    username: 'waka',
-    defaultPassword: 'Waka@2026',
-    passwordHash: 'sha256$waka_salt_2026$40aa355ff6a07625da095fa9d674133e34853b2c0c40d23e544cc3b9cb069727',
-    role: 'Waka',
-    namaLengkap: 'Waka Bidang Hubin',
-    jabatan: ROLE_TITLE_MAP.Waka,
-  },
-  {
-    id: 'AKN-POKJA',
-    username: 'pokja',
-    defaultPassword: 'Pokja@2026',
-    passwordHash: 'sha256$pokja_salt_2026$72983b18a20b56d905310366c424d587fb24efaa8a93f948e662ed2d96934966',
-    role: 'Pokja',
-    namaLengkap: 'Staf Pokja Hubin',
-    jabatan: ROLE_TITLE_MAP.Pokja,
-  },
-  {
-    id: 'AKN-KAKOMLI',
-    username: 'kakomli',
-    defaultPassword: 'Kakomli@2026',
-    passwordHash: 'sha256$kakomli_salt_2026$82d8f09bb4b6ef87a1cb7a29b41358be64f58f239d9ad1be626c0c10494f8f96',
-    role: 'Kakomli',
-    namaLengkap: 'Ketua Kompetensi Keahlian',
-    jabatan: ROLE_TITLE_MAP.Kakomli,
-  },
-];
 
 async function sha256HexBrowser(input: string): Promise<string> {
   const encoded = new TextEncoder().encode(input);
@@ -145,20 +82,15 @@ export async function hashPassword(plainPassword: string, customSalt?: string): 
   return `sha256$${salt}$${hex}`;
 }
 
-export async function verifyPasswordHash(plainPassword: string, storedHash: string): Promise<boolean> {
-  const trimmed = String(storedHash || '').trim();
-  if (!trimmed) return false;
-
-  if (trimmed.startsWith('sha256$')) {
-    const parts = trimmed.split('$');
-    if (parts.length !== 3) return false;
-    const [, salt, expectedHex] = parts;
-    const actualHex = await sha256HexBrowser(`${salt}:${plainPassword}`);
-    return actualHex === expectedHex;
+export function buildAdminAuthHeaders(
+  token: string | null | undefined,
+  extraHeaders: Record<string, string> = {}
+): Record<string, string> {
+  const headers: Record<string, string> = { ...extraHeaders };
+  if (token && token !== COOKIE_SESSION_MARKER && !token.startsWith('local_gas_')) {
+    headers.Authorization = `Bearer ${token}`;
   }
-
-  // Fallback for manually entered plain text in sheet if someone typed directly in Excel/Sheets
-  return plainPassword === trimmed;
+  return headers;
 }
 
 function normalizeAccountRow(raw: Record<string, any>, idx: number): AdminAccountRecord | null {
@@ -184,43 +116,25 @@ function normalizeAccountRow(raw: Record<string, any>, idx: number): AdminAccoun
   };
 }
 
-function buildDefaultAccountsList(): AdminAccountRecord[] {
-  const nowIso = new Date().toISOString();
-  return DEFAULT_ADMIN_ACCOUNTS.map((d) => ({
-    id: d.id,
-    username: d.username,
-    passwordHash: d.passwordHash,
-    role: d.role,
-    namaLengkap: d.namaLengkap,
-    jabatan: d.jabatan,
-    status: 'Aktif',
-    updatedAt: nowIso,
-    isDefaultSeed: true,
-  }));
-}
-
-async function resolveDefaultHashes(): Promise<AdminAccountRecord[]> {
-  // Ensure precomputed hashes match SubtleCrypto exactly
-  const defaults = buildDefaultAccountsList();
-  for (let i = 0; i < defaults.length; i++) {
-    const def = DEFAULT_ADMIN_ACCOUNTS[i];
-    const salt = `${def.username}_salt_2026`;
-    defaults[i].passwordHash = await hashPassword(def.defaultPassword, salt);
-  }
-  return defaults;
-}
-
 export function getStoredAdminSession(): StoredAdminSession | null {
   if (typeof window === 'undefined') return null;
   try {
-    const raw = window.localStorage.getItem(ADMIN_SESSION_STORAGE_KEY);
+    const raw =
+      window.sessionStorage.getItem(ADMIN_SESSION_STORAGE_KEY) ||
+      window.localStorage.getItem(ADMIN_SESSION_STORAGE_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as StoredAdminSession;
+    const parsed = JSON.parse(raw) as Partial<StoredAdminSession>;
     if (!parsed?.user?.username || !parsed?.expiresAt || Date.now() > parsed.expiresAt) {
+      window.sessionStorage.removeItem(ADMIN_SESSION_STORAGE_KEY);
       window.localStorage.removeItem(ADMIN_SESSION_STORAGE_KEY);
       return null;
     }
-    return parsed;
+    return {
+      user: parsed.user,
+      authMode: parsed.authMode === 'gas' ? 'gas' : 'cookie',
+      token: typeof parsed.token === 'string' && parsed.token ? parsed.token : undefined,
+      expiresAt: parsed.expiresAt,
+    };
   } catch {
     return null;
   }
@@ -229,7 +143,15 @@ export function getStoredAdminSession(): StoredAdminSession | null {
 export function saveAdminSession(session: StoredAdminSession): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(ADMIN_SESSION_STORAGE_KEY, JSON.stringify(session));
+    const safeSession: StoredAdminSession = {
+      user: session.user,
+      authMode: session.authMode,
+      ...(session.token ? { token: session.token } : {}),
+      expiresAt: session.expiresAt,
+    };
+    const serialized = JSON.stringify(safeSession);
+    window.sessionStorage.setItem(ADMIN_SESSION_STORAGE_KEY, serialized);
+    window.localStorage.setItem(ADMIN_SESSION_STORAGE_KEY, serialized);
   } catch {
     // ignore storage errors
   }
@@ -238,6 +160,7 @@ export function saveAdminSession(session: StoredAdminSession): void {
 export function clearAdminSession(): void {
   if (typeof window === 'undefined') return;
   try {
+    window.sessionStorage.removeItem(ADMIN_SESSION_STORAGE_KEY);
     window.localStorage.removeItem(ADMIN_SESSION_STORAGE_KEY);
   } catch {
     // ignore
@@ -245,7 +168,12 @@ export function clearAdminSession(): void {
 }
 
 export function getAdminSessionToken(): string | null {
-  return getStoredAdminSession()?.sessionToken || null;
+  const session = getStoredAdminSession();
+  if (!session) return null;
+  if (session.token && !session.token.startsWith('local_gas_')) {
+    return session.token;
+  }
+  return session.authMode === 'cookie' ? COOKIE_SESSION_MARKER : null;
 }
 
 async function fetchMasterAkunDirectViaGas(): Promise<{
@@ -312,7 +240,7 @@ export const LocalAccountAuthService = {
       throw new Error('Username dan Password wajib diisi.');
     }
 
-    // 1. Try server-side login proxy (validates Master_Akun via GAS + issues HMAC-signed Bearer token)
+    // 1. Primary authentication via backend proxy (scrypt/sha256 verify + HttpOnly cookie session)
     try {
       const { ok, status, data } = await safeFetchJson('/api/admin/login', {
         method: 'POST',
@@ -323,17 +251,18 @@ export const LocalAccountAuthService = {
         }),
       });
 
-      if (ok && data?.success && data?.user && data?.sessionToken) {
+      if (ok && data?.success && data?.user) {
         const session: StoredAdminSession = {
           user: data.user,
-          sessionToken: data.sessionToken,
+          authMode: 'cookie',
+          token: typeof data.sessionToken === 'string' ? data.sessionToken : undefined,
           expiresAt: Date.now() + 24 * 60 * 60 * 1000,
         };
         saveAdminSession(session);
         return session;
       }
 
-      if (status === 401 || status === 403 || status === 400) {
+      if (status === 400 || status === 401 || status === 403 || status === 429) {
         throw new Error(data?.message || 'Username atau Password salah.');
       }
     } catch (err: any) {
@@ -342,50 +271,95 @@ export const LocalAccountAuthService = {
       }
     }
 
-    // 2. Static SPA / fallback verification directly against Cloud GAS Master_Akun or built-in defaults
-    let accounts: AdminAccountRecord[] = [];
-    try {
-      const gasRes = await fetchMasterAkunDirectViaGas();
-      accounts = gasRes.accounts;
-    } catch {
-      accounts = [];
+    // 2. Static SPA fallback: verify credentials inside GAS Web App without downloading Master_Akun hashes
+    const client = GoogleSheetClient.getInstance();
+    let cfg = client.getConfig();
+    if (!cfg.isFirestoreHydrated) {
+      await client.initFromFirestore();
+      cfg = client.getConfig();
+    }
+    const validation = validateGasDeployUrl(cfg.gasDeployUrl);
+    if (!validation.valid || !cfg.spreadsheetId) {
+      throw new Error('Layanan autentikasi server tidak tersedia atau belum dikonfigurasi.');
     }
 
-    if (accounts.length === 0) {
-      accounts = await resolveDefaultHashes();
-    }
+    const { ok, data: gasJson } = await safeFetchJson(validation.normalizedUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      redirect: 'follow',
+      timeoutMs: 18_000,
+      body: JSON.stringify({
+        action: 'VERIFY_ADMIN_LOGIN',
+        spreadsheetId: cfg.spreadsheetId,
+        year: cfg.activeYear,
+        username: cleanUsername,
+        password: cleanPassword,
+      }),
+    });
 
-    const matched = accounts.find((a) => a.username.toLowerCase() === cleanUsername);
-    if (!matched) {
-      throw new Error(`Username "${cleanUsername}" tidak ditemukan.`);
+    if (!ok || !gasJson?.success || !gasJson?.user) {
+      throw new Error(gasJson?.error || 'Username atau Password tidak sesuai.');
     }
-    if (matched.status === 'Nonaktif') {
-      throw new Error(`Akun "${cleanUsername}" sedang dinonaktifkan oleh Admin Hubin.`);
-    }
-
-    const isValid = await verifyPasswordHash(cleanPassword, matched.passwordHash);
-    if (!isValid) {
-      throw new Error('Password yang Anda masukkan tidak sesuai.');
-    }
-
-    const sessionUser: AdminSessionUser = {
-      id: matched.id,
-      username: matched.username,
-      role: matched.role,
-      name: matched.namaLengkap,
-      title: matched.jabatan || ROLE_TITLE_MAP[matched.role],
-      email: '',
-      identifier: matched.username,
-      canManageSpreadsheet: matched.role === 'SuperAdmin',
-    };
 
     const session: StoredAdminSession = {
-      user: sessionUser,
-      sessionToken: `local_gas_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`,
+      user: gasJson.user,
+      authMode: 'gas',
       expiresAt: Date.now() + 24 * 60 * 60 * 1000,
     };
     saveAdminSession(session);
     return session;
+  },
+
+  async verifyBackendSession(): Promise<{ valid: boolean; user: AdminSessionUser | null }> {
+    const stored = getStoredAdminSession();
+    if (!stored) {
+      return { valid: false, user: null };
+    }
+    if (stored.authMode !== 'cookie') {
+      return { valid: true, user: stored.user };
+    }
+
+    try {
+      const token = getAdminSessionToken();
+      const { ok, status, data } = await safeFetchJson('/api/admin/session', {
+        method: 'GET',
+        headers: buildAdminAuthHeaders(token, { Accept: 'application/json' }),
+        timeoutMs: 10_000,
+      });
+      if (ok && data?.success && data?.user) {
+        saveAdminSession({
+          user: data.user,
+          authMode: 'cookie',
+          token:
+            typeof data.sessionToken === 'string' && data.sessionToken
+              ? data.sessionToken
+              : stored.token,
+          expiresAt: stored.expiresAt,
+        });
+        return { valid: true, user: data.user };
+      }
+      if (status === 401 || status === 403) {
+        clearAdminSession();
+        return { valid: false, user: null };
+      }
+    } catch (err: any) {
+      if (!isBackendProxyUnavailableError(err)) {
+        return { valid: true, user: stored.user };
+      }
+    }
+    return { valid: true, user: stored.user };
+  },
+
+  async logoutBackendSession(): Promise<void> {
+    clearAdminSession();
+    try {
+      await safeFetchJson('/api/admin/logout', {
+        method: 'POST',
+        timeoutMs: 4_000,
+      });
+    } catch {
+      // ignore if proxy unavailable
+    }
   },
 
   async fetchAccounts(): Promise<{ accounts: AdminAccountRecord[]; syncedToSheet: boolean }> {
@@ -394,10 +368,7 @@ export const LocalAccountAuthService = {
       try {
         const { ok, data } = await safeFetchJson('/api/admin/accounts', {
           method: 'GET',
-          headers: {
-            Accept: 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
+          headers: buildAdminAuthHeaders(token, { Accept: 'application/json' }),
         });
         if (ok && data?.success && Array.isArray(data.accounts)) {
           return {
@@ -414,15 +385,13 @@ export const LocalAccountAuthService = {
 
     try {
       const direct = await fetchMasterAkunDirectViaGas();
-      if (direct.accounts.length > 0) {
-        return { accounts: direct.accounts, syncedToSheet: true };
-      }
+      return {
+        accounts: direct.accounts.map((a) => ({ ...a, passwordHash: '' })),
+        syncedToSheet: direct.sheetExists && direct.accounts.length > 0,
+      };
     } catch {
-      // fall through to defaults
+      return { accounts: [], syncedToSheet: false };
     }
-
-    const defaults = await resolveDefaultHashes();
-    return { accounts: defaults, syncedToSheet: false };
   },
 
   async saveAccount(params: {
@@ -446,14 +415,11 @@ export const LocalAccountAuthService = {
     }
 
     const token = getAdminSessionToken();
-    if (token && !token.startsWith('local_gas_')) {
+    if (token) {
       try {
         const { ok, status, data } = await safeFetchJson('/api/admin/accounts', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
+          headers: buildAdminAuthHeaders(token, { 'Content-Type': 'application/json' }),
           body: JSON.stringify({
             op: 'UPSERT',
             id: params.id,
@@ -494,20 +460,9 @@ export const LocalAccountAuthService = {
       }
     }
 
-    // Static SPA fallback: read hashes directly from GAS Master_Akun (or default seeds)
-    let currentList: AdminAccountRecord[] = [];
-    try {
-      const direct = await fetchMasterAkunDirectViaGas();
-      currentList = direct.accounts;
-    } catch {
-      currentList = [];
-    }
-    const defaults = await resolveDefaultHashes();
-    if (currentList.length === 0) {
-      currentList = defaults;
-    }
-
-    const workingList: AdminAccountRecord[] = currentList.map((a) => ({ ...a }));
+    // Static SPA fallback via GAS direct sync
+    const direct = await fetchMasterAkunDirectViaGas();
+    const workingList: AdminAccountRecord[] = direct.accounts.map((a) => ({ ...a }));
     const existingIdx = workingList.findIndex(
       (a) => (params.id && a.id === params.id) || a.username === cleanUsername
     );
@@ -523,10 +478,7 @@ export const LocalAccountAuthService = {
     if (params.newPassword && params.newPassword.trim().length > 0) {
       passwordHash = await hashPassword(params.newPassword.trim());
     } else if (existingIdx !== -1) {
-      passwordHash =
-        workingList[existingIdx].passwordHash ||
-        defaults.find((d) => d.id === workingList[existingIdx].id)?.passwordHash ||
-        '';
+      passwordHash = workingList[existingIdx].passwordHash || '';
     } else {
       throw new Error('Password wajib diisi untuk akun baru.');
     }
@@ -557,19 +509,20 @@ export const LocalAccountAuthService = {
     await this.syncAccountsDirectToGas(workingList);
     this.refreshStoredSessionIfSelf(record);
 
-    return { accounts: workingList, updatedAccount: record, syncedToSheet: true };
+    return {
+      accounts: workingList.map((a) => ({ ...a, passwordHash: '' })),
+      updatedAccount: { ...record, passwordHash: '' },
+      syncedToSheet: true,
+    };
   },
 
   async deleteAccount(accountId: string): Promise<AdminAccountRecord[]> {
     const token = getAdminSessionToken();
-    if (token && !token.startsWith('local_gas_')) {
+    if (token) {
       try {
         const { ok, status, data } = await safeFetchJson('/api/admin/accounts', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
+          headers: buildAdminAuthHeaders(token, { 'Content-Type': 'application/json' }),
           body: JSON.stringify({ op: 'DELETE', id: accountId }),
         });
 
@@ -590,9 +543,9 @@ export const LocalAccountAuthService = {
     }
 
     const direct = await fetchMasterAkunDirectViaGas();
-    const currentList = direct.accounts.length > 0 ? direct.accounts : await resolveDefaultHashes();
+    const currentList = direct.accounts;
     const target = currentList.find((a) => a.id === accountId);
-    if (!target) return currentList;
+    if (!target) return currentList.map((a) => ({ ...a, passwordHash: '' }));
 
     const remainingSuperAdmin = currentList.filter(
       (a) => a.id !== accountId && a.role === 'SuperAdmin' && a.status === 'Aktif'
@@ -603,51 +556,30 @@ export const LocalAccountAuthService = {
 
     const updated = currentList.filter((a) => a.id !== accountId);
     await this.syncAccountsDirectToGas(updated);
-    return updated;
+    return updated.map((a) => ({ ...a, passwordHash: '' }));
   },
 
   async bootstrapDefaultAccountsToSheet(): Promise<AdminAccountRecord[]> {
     const token = getAdminSessionToken();
-    if (token && !token.startsWith('local_gas_')) {
-      try {
-        const { ok, status, data } = await safeFetchJson('/api/admin/accounts', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({ op: 'BOOTSTRAP' }),
-        });
-
-        if (ok && data?.success && Array.isArray(data.accounts)) {
-          return data.accounts;
-        }
-        if (data?.message && status < 500 && !String(data.message).includes('Failed to fetch')) {
-          throw new Error(data.message);
-        }
-      } catch (err: any) {
-        if (!isBackendProxyUnavailableError(err)) {
-          throw err;
-        }
-      }
+    if (!token) {
+      throw new Error('Inisialisasi akun hanya dapat dijalankan saat terhubung ke Backend Server.');
     }
 
-    const defaults = await resolveDefaultHashes();
-    let listToSave = defaults;
-    try {
-      const direct = await fetchMasterAkunDirectViaGas();
-      if (direct.accounts.length > 0) {
-        listToSave = direct.accounts;
-      }
-    } catch {
-      // use defaults
-    }
+    const { ok, status, data } = await safeFetchJson('/api/admin/accounts', {
+      method: 'POST',
+      headers: buildAdminAuthHeaders(token, { 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ op: 'BOOTSTRAP' }),
+    });
 
-    await this.syncAccountsDirectToGas(listToSave);
-    return listToSave.map((a) => ({ ...a, isDefaultSeed: false }));
+    if (ok && data?.success && Array.isArray(data.accounts)) {
+      return data.accounts;
+    }
+    throw new Error(data?.message || `Gagal menginisialisasi akun ke server (HTTP ${status}).`);
   },
 
-  refreshStoredSessionIfSelf(record: Pick<AdminAccountRecord, 'id' | 'username' | 'role' | 'namaLengkap' | 'jabatan'>): void {
+  refreshStoredSessionIfSelf(
+    record: Pick<AdminAccountRecord, 'id' | 'username' | 'role' | 'namaLengkap' | 'jabatan'>
+  ): void {
     const currentSession = getStoredAdminSession();
     if (currentSession && currentSession.user.id === record.id) {
       saveAdminSession({

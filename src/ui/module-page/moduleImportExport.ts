@@ -43,7 +43,7 @@ export async function exportRowsToXlsx<T>(params: {
   if (!Array.isArray(rows) || rows.length === 0) return;
 
   const exportCols = fields
-    .filter((f) => f.isTableColumn && f.type !== 'image')
+    .filter((f) => (!f.hiddenInForm || f.isTableColumn) && f.type !== 'image' && f.key !== 'ttdSiswa')
     .map((f) => ({
       key: String(f.key),
       label: f.label,

@@ -93,6 +93,7 @@ export interface MonitoringWorkflowAdapter {
   }>;
   syncDudiContact: (input: SyncDudiContactWorkflowInput) => Promise<boolean>;
   upsertNilaiDanSertifikat: (input: UpsertGradeWorkflowInput) => Promise<boolean>;
+  upsertBatchNilaiDanSertifikat?: (inputs: UpsertGradeWorkflowInput[]) => Promise<number>;
   syncStudentsCompletedPklStatus: (params: {
     nisList: string[];
     placementIds: string[];
@@ -949,6 +950,18 @@ export async function executeSubmitMonitoringBatchWorkflow(
         : stageNum >= studentPolicy.gradeStage,
       Status_Tahap: 'Terlaksana',
       statusTahap: 'Terlaksana',
+      Verifikasi_Kakomli: isUpdate
+        ? String(matchedExistingRow?.Verifikasi_Kakomli ?? matchedExistingRow?.verifikasiKakomli ?? '')
+        : '',
+      verifikasiKakomli: isUpdate
+        ? String(matchedExistingRow?.Verifikasi_Kakomli ?? matchedExistingRow?.verifikasiKakomli ?? '')
+        : '',
+      Verifikasi_Hubin: isUpdate
+        ? String(matchedExistingRow?.Verifikasi_Hubin ?? matchedExistingRow?.verifikasiHubin ?? '')
+        : '',
+      verifikasiHubin: isUpdate
+        ? String(matchedExistingRow?.Verifikasi_Hubin ?? matchedExistingRow?.verifikasiHubin ?? '')
+        : '',
     };
 
     const persistedRow = sheetService.stripFormulaManagedFields(
@@ -1070,12 +1083,22 @@ export async function executeSubmitMonitoringBatchWorkflow(
   }
 
   let gradeSyncedCount = 0;
-  for (const gradeItem of gradesToSync) {
-    try {
-      const synced = await adapter.upsertNilaiDanSertifikat(gradeItem);
-      if (synced) gradeSyncedCount += 1;
-    } catch {
-      // Non-blocking sync warning
+  if (gradesToSync.length > 0) {
+    if (adapter.upsertBatchNilaiDanSertifikat) {
+      try {
+        gradeSyncedCount = await adapter.upsertBatchNilaiDanSertifikat(gradesToSync);
+      } catch {
+        // Non-blocking sync warning
+      }
+    } else {
+      for (const gradeItem of gradesToSync) {
+        try {
+          const synced = await adapter.upsertNilaiDanSertifikat(gradeItem);
+          if (synced) gradeSyncedCount += 1;
+        } catch {
+          // Non-blocking sync warning
+        }
+      }
     }
   }
 
@@ -1474,6 +1497,7 @@ export async function executeUpdateMonitoringGradesWorkflow(
   );
 
   const sheetSvc = GoogleDriveSheetService.getInstance();
+  let writeReceipt: MonitoringWriteReceipt = { verified: false };
   if (targetRow) {
     resolvedMonId = pickField(targetRow, 'ID_Monitoring', 'idMonitoring', 'id');
     resolvedStage = pickField(targetRow, 'Tahap', 'tahap') || resolvedStage;
@@ -1482,7 +1506,7 @@ export async function executeUpdateMonitoringGradesWorkflow(
     const cleanNoteBase = stripStructuredTagsFromNote(rawNote);
     const cleanNote = [cleanNoteBase, existingF0701 ? existingF0701[0] : ''].filter(Boolean).join(' ').trim();
 
-    await adapter.writeSingleMonitoring(
+    writeReceipt = await adapter.writeSingleMonitoring(
       'UPDATE',
       sheetSvc.stripFormulaManagedFields('Monitoring_5_Tahap', {
         id: resolvedMonId,
@@ -1515,7 +1539,7 @@ export async function executeUpdateMonitoringGradesWorkflow(
   } else {
     resolvedMonId = generateMonitoringId();
     const stageNum = extractStageNumber(resolvedStage) || 5;
-    await adapter.writeSingleMonitoring(
+    writeReceipt = await adapter.writeSingleMonitoring(
       'CREATE',
       sheetSvc.stripFormulaManagedFields('Monitoring_5_Tahap', {
         id: resolvedMonId,
@@ -1544,6 +1568,14 @@ export async function executeUpdateMonitoringGradesWorkflow(
         Blangko_Sertifikat_Bawa: stageNum >= 5 ? 'Ya' : 'Belum',
         Status_Tahap: 'Terlaksana',
       })
+    );
+  }
+
+  if (!writeReceipt.verified) {
+    throw new MonitoringWorkflowError(
+      502,
+      'Perubahan nilai belum terverifikasi tersimpan di server. Silakan kirim ulang.',
+      'SERVER_VERIFICATION_FAILED'
     );
   }
 

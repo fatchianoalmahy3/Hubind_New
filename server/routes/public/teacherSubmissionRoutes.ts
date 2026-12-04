@@ -15,13 +15,18 @@ import {
 import {
   syncDudiContactToMasterAndPengajuan,
   syncStudentsCompletedPklStatus,
+  upsertBatchNilaiDanSertifikat,
   upsertNilaiDanSertifikat,
 } from '../../services/monitoringDomainService';
 import {
   fetchBatchSheetsViaGas,
   fetchLiveSheetViaGas,
-  writeLiveSheetViaGas,
 } from '../../services/sheetsTransport';
+import {
+  coalescedCreateSheetRow,
+  coalescedUpdateSheetRow,
+  pacedBatchWriteSheet,
+} from '../../services/writeCoalescer';
 import { handlePortalError } from '../../utils/httpHelpers';
 
 function createServerMonitoringWorkflowAdapter(): MonitoringWorkflowAdapter {
@@ -30,11 +35,11 @@ function createServerMonitoringWorkflowAdapter(): MonitoringWorkflowAdapter {
       const wsConfig = await getFirestoreWorkspaceConfig(false);
       return normalizeServerMonitoringStageControl(wsConfig.monitoringStageControl);
     },
-    fetchBatchSheets: async (sheets, freshSheets) => {
+    fetchBatchSheets: async (sheets) => {
       const { sheets: result } = await fetchBatchSheetsViaGas(
         sheets,
-        new Set(freshSheets),
-        true
+        new Set(['Log_Penerbitan_Surat', 'Monitoring_5_Tahap', 'data_plotting']),
+        false
       ).catch(() => ({ sheets: {} as Record<string, any[]> }));
       return result;
     },
@@ -44,18 +49,45 @@ function createServerMonitoringWorkflowAdapter(): MonitoringWorkflowAdapter {
       }));
       return res.rows;
     },
-    writeSingleMonitoring: async (action, row) =>
-      writeLiveSheetViaGas('Monitoring_5_Tahap', action, row),
+    writeSingleMonitoring: async (action, row) => {
+      const wsConfig = await getFirestoreWorkspaceConfig(false).catch(() => null);
+      return action === 'CREATE'
+        ? coalescedCreateSheetRow(wsConfig?.spreadsheetId, 'Monitoring_5_Tahap', row)
+        : coalescedUpdateSheetRow(wsConfig?.spreadsheetId, 'Monitoring_5_Tahap', row);
+    },
     writeMonitoringBatch: async ({ rowsToCreate, rowsToUpdate }) => {
+      const wsConfig = await getFirestoreWorkspaceConfig(false).catch(() => null);
       let lastReceipt: MonitoringWriteReceipt = { verified: false };
-      if (rowsToUpdate.length > 0) {
-        lastReceipt = await writeLiveSheetViaGas('Monitoring_5_Tahap', 'BULK_UPDATE', {
-          ids: rowsToUpdate.map((r) => r.id),
-          updatedRows: rowsToUpdate,
-        });
+      if (rowsToUpdate.length === 1) {
+        lastReceipt = await coalescedUpdateSheetRow(
+          wsConfig?.spreadsheetId,
+          'Monitoring_5_Tahap',
+          rowsToUpdate[0]
+        );
+      } else if (rowsToUpdate.length > 1) {
+        lastReceipt = await pacedBatchWriteSheet(
+          wsConfig?.spreadsheetId,
+          'Monitoring_5_Tahap',
+          'BULK_UPDATE',
+          {
+            ids: rowsToUpdate.map((r) => r.id),
+            updatedRows: rowsToUpdate,
+          }
+        );
       }
-      if (rowsToCreate.length > 0) {
-        lastReceipt = await writeLiveSheetViaGas('Monitoring_5_Tahap', 'IMPORT', rowsToCreate);
+      if (rowsToCreate.length === 1) {
+        lastReceipt = await coalescedCreateSheetRow(
+          wsConfig?.spreadsheetId,
+          'Monitoring_5_Tahap',
+          rowsToCreate[0]
+        );
+      } else if (rowsToCreate.length > 1) {
+        lastReceipt = await pacedBatchWriteSheet(
+          wsConfig?.spreadsheetId,
+          'Monitoring_5_Tahap',
+          'IMPORT',
+          rowsToCreate
+        );
       }
       return { lastReceipt, receiptByIndex: {} };
     },
@@ -91,6 +123,25 @@ function createServerMonitoringWorkflowAdapter(): MonitoringWorkflowAdapter {
       });
       return true;
     },
+    upsertBatchNilaiDanSertifikat: async (inputs) =>
+      upsertBatchNilaiDanSertifikat(
+        inputs.map((input) => ({
+          nis: input.cleanNis,
+          idPenempatan: input.idPenempatan,
+          idDudi: input.idDudi,
+          namaSiswa: input.namaSiswa,
+          jurusan: input.jurusan,
+          kelas: input.kelas,
+          namaDudi: input.namaDudi,
+          k3lh: input.k3lh,
+          softskill: input.softskill,
+          teknis: input.teknis,
+          alurBisnis: input.alurBisnis,
+          avgScore: input.avgScore,
+          tglTerbit: input.tglVal,
+          ...(input.statusPenempatan ? { statusPenempatan: input.statusPenempatan } : {}),
+        }))
+      ),
     syncStudentsCompletedPklStatus,
     runSideEffectsConcurrently: true,
   };
@@ -122,6 +173,7 @@ export function registerTeacherSubmissionRoutes(app: Express): void {
       const inputJamKerja = String(payload.jam_kerja || '').trim();
       const inputTelpDigits = inputTelpDudi.replace(/\D/g, '');
       const spellingConfirmed = payload.spelling_confirmed === true;
+      const picOnly = payload.pic_only === true;
 
       if (!targetDudiId && !targetDudiNama) {
         return res.status(400).json({
@@ -129,7 +181,15 @@ export function registerTeacherSubmissionRoutes(app: Express): void {
           message: 'Identitas DUDI wajib disertakan.',
         });
       }
-      if (
+      if (picOnly) {
+        if (!inputPic || inputPic === '-') {
+          return res.status(400).json({
+            success: false,
+            code: 'DUDI_CONTACT_REQUIRED',
+            message: 'Nama Pembimbing / Instruktur DUDI wajib diisi.',
+          });
+        }
+      } else if (
         !inputPemimpin ||
         inputPemimpin === '-' ||
         !inputPic ||
@@ -155,18 +215,20 @@ export function registerTeacherSubmissionRoutes(app: Express): void {
         dudiId: targetDudiId,
         namaDudi: targetDudiNama,
         alamatDudi: payload.alamat_dudi,
-        namaPemimpin: inputPemimpin,
+        namaPemimpin: picOnly ? (inputPemimpin === '-' ? '' : inputPemimpin) : inputPemimpin,
         namaPic: inputPic,
-        noTelpDudi: inputTelpDudi,
+        noTelpDudi: picOnly ? inputTelpDudi : inputTelpDudi,
         hariKerja: inputHariKerja || undefined,
         jamKerja: inputJamKerja || undefined,
-        createIfMissing: true,
+        createIfMissing: !picOnly,
         overwriteExisting: true,
       });
 
       res.json({
         success: true,
-        message: 'Data kontak & pimpinan DUDI berhasil dikonfirmasi dan disimpan.',
+        message: picOnly
+          ? 'Nama DUDI & Pembimbing DUDI berhasil dikonfirmasi dan disimpan.'
+          : 'Data kontak & pimpinan DUDI berhasil dikonfirmasi dan disimpan.',
         dudiContact: {
           namaPemimpin: inputPemimpin,
           pic: inputPic,

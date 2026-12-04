@@ -115,6 +115,121 @@ async function upsertNilaiDanSertifikatFallback(params: {
   return true;
 }
 
+async function upsertBatchNilaiDanSertifikatFallback(
+  inputs: Array<{
+    cleanNis: string;
+    idPenempatan: string;
+    idDudi?: string;
+    namaSiswa: string;
+    jurusan: string;
+    kelas: string;
+    namaDudi: string;
+    k3lh: number;
+    softskill: number;
+    teknis: number;
+    alurBisnis: number;
+    avgScore: number;
+    tglVal: string;
+    statusPenempatan?: string;
+  }>
+): Promise<number> {
+  if (!Array.isArray(inputs) || inputs.length === 0) return 0;
+  if (inputs.length === 1) {
+    const ok = await upsertNilaiDanSertifikatFallback(inputs[0]);
+    return ok ? 1 : 0;
+  }
+
+  const needsDudi = inputs.some((item) => !String(item.idDudi || '').trim() && Boolean(item.namaDudi));
+  const [plottingRows, dudiRows] = await Promise.all([
+    readSheetDirect('data_plotting', true, true).catch(() => [] as any[]),
+    needsDudi ? readSheetDirect('Master_DUDI', true).catch(() => [] as any[]) : Promise.resolve([] as any[]),
+  ]);
+  const activeRows =
+    plottingRows.length > 0
+      ? plottingRows
+      : await readSheetDirect('Plotting_Pemberangkatan', true, true).catch(() => [] as any[]);
+  const targetSheet = plottingRows.length > 0 ? 'data_plotting' : 'Plotting_Pemberangkatan';
+
+  const dudiByName = new Map<string, string>();
+  for (const d of dudiRows) {
+    const nm = normalizeStr(pickField(d, 'Nama_DUDI', 'namaDudi'));
+    const id = pickField(d, 'ID', 'id');
+    if (nm && id && !dudiByName.has(nm)) dudiByName.set(nm, id);
+  }
+
+  let synced = 0;
+  for (const params of inputs) {
+    const { cleanNis, idPenempatan, idDudi, namaDudi, tglVal, statusPenempatan } = params;
+    const resolvedDudiId =
+      String(idDudi || '').trim() || (namaDudi ? dudiByName.get(normalizeStr(namaDudi)) || '' : '');
+    const existingRow = activeRows.find((n: any) => {
+      const rowNis = pickField(n, 'NIS', 'nis');
+      const rowNisDigits = stripNisSymbols(rowNis);
+      const rowPlt = pickField(n, 'ID_Penempatan', 'idPenempatan');
+      return (
+        (cleanNis && (rowNisDigits === cleanNis || rowNis === cleanNis)) ||
+        (idPenempatan && rowPlt === idPenempatan)
+      );
+    });
+
+    if (existingRow) {
+      const existingId =
+        pickField(existingRow, 'ID_Penempatan', 'idPenempatan', 'id') || idPenempatan;
+      const existingDudiId = pickField(existingRow, 'ID_DUDI', 'idDudi') || resolvedDudiId;
+      await writeSheetDirect(targetSheet, 'UPDATE', {
+        ...existingRow,
+        id: existingId,
+        ID_Penempatan: existingId,
+        idPenempatan: existingId,
+        _sheetRowNumber: existingRow._sheetRowNumber,
+        NIS: cleanNis || pickField(existingRow, 'NIS', 'nis'),
+        nis: cleanNis || pickField(existingRow, 'NIS', 'nis'),
+        ID_DUDI: existingDudiId,
+        idDudi: existingDudiId,
+        ...(statusPenempatan
+          ? {
+              Status_Penempatan: statusPenempatan,
+              statusPenempatan,
+            }
+          : {}),
+        No_Seri_Blangko: pickField(existingRow, 'No_Seri_Blangko', 'noSeriBlangko'),
+        noSeriBlangko: pickField(existingRow, 'No_Seri_Blangko', 'noSeriBlangko'),
+        Status_Blangko: pickField(existingRow, 'Status_Blangko', 'statusBlangko') || 'Tersedia',
+        statusBlangko: pickField(existingRow, 'Status_Blangko', 'statusBlangko') || 'Tersedia',
+        Status_Raport: 'Siap Cetak',
+        statusRaport: 'Siap Cetak',
+        Tgl_Terbit: pickField(existingRow, 'Tgl_Terbit', 'tanggalTerbit') || tglVal,
+        tanggalTerbit: pickField(existingRow, 'Tgl_Terbit', 'tanggalTerbit') || tglVal,
+      });
+    } else {
+      const nextPlacementStatus = statusPenempatan || 'Terjadwal';
+      await writeSheetDirect('data_plotting', 'CREATE', {
+        id: idPenempatan,
+        ID_Penempatan: idPenempatan,
+        idPenempatan,
+        NIS: cleanNis,
+        nis: cleanNis,
+        ID_DUDI: resolvedDudiId,
+        idDudi: resolvedDudiId,
+        Nama_DUDI: namaDudi || '',
+        namaDudi: namaDudi || '',
+        Status_Penempatan: nextPlacementStatus,
+        statusPenempatan: nextPlacementStatus,
+        No_Seri_Blangko: '',
+        noSeriBlangko: '',
+        Status_Blangko: 'Tersedia',
+        statusBlangko: 'Tersedia',
+        Status_Raport: 'Siap Cetak',
+        statusRaport: 'Siap Cetak',
+        Tgl_Terbit: tglVal,
+        tanggalTerbit: tglVal,
+      });
+    }
+    synced++;
+  }
+  return synced;
+}
+
 const CLOSED_PLACEMENT_STATUSES_FB = new Set([
   'dibatalkan',
   'batal',
@@ -252,6 +367,7 @@ function createClientMonitoringWorkflowAdapter(): MonitoringWorkflowAdapter {
     },
     syncDudiContact: syncDudiContactFallback,
     upsertNilaiDanSertifikat: upsertNilaiDanSertifikatFallback,
+    upsertBatchNilaiDanSertifikat: upsertBatchNilaiDanSertifikatFallback,
     syncStudentsCompletedPklStatus: syncStudentsCompletedPklStatusFallback,
     runSideEffectsConcurrently: false,
   };

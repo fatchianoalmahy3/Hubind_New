@@ -36,6 +36,15 @@ interface BatchMonitoringStudentsSectionProps {
   editingGradeByStudent: Record<string, boolean>;
   savingGradeEdit: boolean;
   activeFocusStudentKey: string | null;
+  selectedDudi: any;
+  dudiPemimpin: string;
+  dudiPic: string;
+  dudiTelp: string;
+  dudiHariMulai: string;
+  dudiHariSelesai: string;
+  dudiJamMulai: string;
+  dudiJamSelesai: string;
+  onVerifiedDudiPic: (nextPic: string) => void;
   onOpenStudentFocus: (stuKey: string) => void;
   onCloseStudentFocus: () => void;
   onToggleBatchStudent: (stuKey: string) => void;
@@ -52,7 +61,12 @@ interface BatchMonitoringStudentsSectionProps {
     base: GradeScoresDraft,
     patch: Partial<GradeScoresDraft>
   ) => void;
-  onSaveEditedGrades: (stu: any, idx: number, stuKey: string) => void;
+  onSaveEditedGrades: (
+    stu: any,
+    idx: number,
+    stuKey: string,
+    overrideScores?: GradeScoresDraft
+  ) => Promise<void> | void;
   voiceSupported: boolean;
   voiceActiveFieldId: string | null;
   voiceInterimText: string;
@@ -72,6 +86,15 @@ export const BatchMonitoringStudentsSection: React.FC<BatchMonitoringStudentsSec
   editingGradeByStudent,
   savingGradeEdit,
   activeFocusStudentKey,
+  selectedDudi,
+  dudiPemimpin,
+  dudiPic,
+  dudiTelp,
+  dudiHariMulai,
+  dudiHariSelesai,
+  dudiJamMulai,
+  dudiJamSelesai,
+  onVerifiedDudiPic,
   onOpenStudentFocus,
   onCloseStudentFocus,
   onToggleBatchStudent,
@@ -486,6 +509,15 @@ export const BatchMonitoringStudentsSection: React.FC<BatchMonitoringStudentsSec
         gradeEditDrafts={gradeEditDrafts}
         editingGradeByStudent={editingGradeByStudent}
         savingGradeEdit={savingGradeEdit}
+        selectedDudi={selectedDudi}
+        dudiPemimpin={dudiPemimpin}
+        dudiPic={dudiPic}
+        dudiTelp={dudiTelp}
+        dudiHariMulai={dudiHariMulai}
+        dudiHariSelesai={dudiHariSelesai}
+        dudiJamMulai={dudiJamMulai}
+        dudiJamSelesai={dudiJamSelesai}
+        onVerifiedDudiPic={onVerifiedDudiPic}
         onClose={onCloseStudentFocus}
         onChangeFocusStudent={onOpenStudentFocus}
         onToggleBatchStudent={onToggleBatchStudent}

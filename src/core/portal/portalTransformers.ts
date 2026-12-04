@@ -35,6 +35,7 @@ export function mapPublicDudiRows(rows: any[]) {
         guru_pendamping: pickField(d, 'Guru_Pendamping', 'guruPendamping'),
         hari_kerja: pickField(d, 'Hari_Kerja', 'hariKerja', 'hari_kerja'),
         jam_kerja: pickField(d, 'Jam_Kerja', 'jamKerja', 'jam_kerja'),
+        metode_ttd_dudi: pickField(d, 'Metode_TTD_DUDI', 'metodeTtdDudi') || 'QR Code Digital',
         pimpinan: namaPemimpin || namaPic,
         telepon: noTelpDudi,
       };
@@ -60,6 +61,7 @@ export function mapPublicStudentRecord(student: any) {
     id: pickField(student, 'ID', 'id', 'NIS', 'nis'),
     nama: pickField(student, 'Nama_Lengkap', 'nama', 'namaLengkap'),
     nis: canonicalNis,
+    nisn: pickField(student, 'NISN', 'nisn'),
     nik: pickField(student, 'NIK', 'nik'),
     kelas: pickField(student, 'Kelas', 'kelas'),
     jurusan: pickField(student, 'ID_Jurusan', 'jurusan', 'Jurusan', 'idJurusan'),
@@ -230,6 +232,8 @@ export function aggregatePetugasDudiGroups(params: {
         kontak: resolvedKontak,
         hariKerja: resolvedHari,
         jamKerja: resolvedJam,
+        metodeTtdDudi:
+          pickField(master || {}, 'Metode_TTD_DUDI', 'metodeTtdDudi') || 'QR Code Digital',
         linkMaps: resolvedMaps,
         kuota: Number(master?.Kuota_Maksimal ?? master?.kuotaMaksimal ?? 0),
       },

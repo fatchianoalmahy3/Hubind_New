@@ -42,6 +42,7 @@ export class GoogleDriveSheetService {
     Foto_URL: ['fotoUrl', 'foto_url', 'Foto_URL'],
     NIK: ['nik', 'NIK'],
     NIS: ['nis', 'NIS'],
+    NISN: ['nisn', 'NISN'],
     Kelas: ['kelas', 'Kelas'],
     ID: ['id', 'ID', 'ID_Guru', 'idGuru', 'id_guru'],
 
@@ -78,6 +79,7 @@ export class GoogleDriveSheetService {
     Kuota_Maksimal: ['kuotaMaksimal', 'kuota_maksimal', 'Kuota_Maksimal'],
     Terisi: ['terisi', 'Terisi'],
     Status_Kerjasama: ['statusKerjasama', 'status_kerjasama', 'Status_Kerjasama'],
+    Metode_TTD_DUDI: ['metodeTtdDudi', 'metode_ttd_dudi', 'Metode_TTD_DUDI'],
 
     // Guru
     NIP: ['nip', 'NIP'],
@@ -154,6 +156,8 @@ export class GoogleDriveSheetService {
     Nilai_DUDI_Terkumpul: ['nilaiDudiTerkumpul', 'nilai_dudi_terkumpul', 'Nilai_DUDI_Terkumpul'],
     Blangko_Sertifikat_Bawa: ['blangkoSertifikatBawa', 'blangko_sertifikat_bawa', 'Blangko_Sertifikat_Bawa'],
     Status_Tahap: ['statusTahap', 'status_tahap', 'Status_Tahap'],
+    Verifikasi_Kakomli: ['verifikasiKakomli', 'verifikasi_kakomli', 'Verifikasi_Kakomli'],
+    Verifikasi_Hubin: ['verifikasiHubin', 'verifikasi_hubin', 'Verifikasi_Hubin'],
 
     // Sertifikat & Blangko
     Predikat: ['predikat', 'Predikat'],
@@ -646,6 +650,9 @@ export class GoogleDriveSheetService {
       if (!record.kontakPic && record.noTelpDudi) {
         record.kontakPic = record.noTelpDudi;
       }
+      if (!record.metodeTtdDudi) {
+        record.metodeTtdDudi = 'QR Code Digital';
+      }
     }
     if (
       sheetName === 'data_plotting' ||
@@ -705,6 +712,216 @@ export class GoogleDriveSheetService {
     return record;
   }
 
+  private buildNormalizedRowRecord(
+    sheetName: string,
+    headers: string[],
+    headerDescriptors: Array<{
+      header: string;
+      cleanHeader: string;
+      primaryKey: string;
+      aliases: string[];
+      isBooleanHeader: boolean;
+      isDateHeader: boolean;
+      skipNumeric: boolean;
+    }>,
+    raw: Record<string, any>,
+    resolvedRowIndex: number
+  ): Record<string, any> {
+    const cleanKeyLookup = new Map<string, any>();
+    for (const [k, v] of Object.entries(raw)) {
+      if (k === '_sheetRowNumber' || v === undefined || v === null) continue;
+      const ck = GoogleDriveSheetService.normalizeKey(k);
+      if (ck && !cleanKeyLookup.has(ck)) {
+        cleanKeyLookup.set(ck, v);
+      }
+    }
+
+    const record: Record<string, any> = {};
+    for (let i = 0; i < headers.length; i++) {
+      const desc = headerDescriptors[i];
+      if (!desc || desc.header === '_sheetRowNumber') continue;
+
+      let cellVal: any = raw[desc.header];
+      if (cellVal === undefined || cellVal === null) {
+        for (let a = 0; a < desc.aliases.length; a++) {
+          const aliasVal = raw[desc.aliases[a]];
+          if (aliasVal !== undefined && aliasVal !== null) {
+            cellVal = aliasVal;
+            break;
+          }
+        }
+      }
+      if (cellVal === undefined || cellVal === null) {
+        cellVal = cleanKeyLookup.get(desc.cleanHeader);
+      }
+      if (cellVal === undefined || cellVal === null) {
+        cellVal = '';
+      }
+
+      let normalizedRawCell: any = cellVal;
+      if (desc.isDateHeader || (desc.cleanHeader !== 'timestamp' && isIsoTimestampString(cellVal))) {
+        const iso = normalizeToIsoDate(cellVal);
+        if (iso) normalizedRawCell = iso;
+      } else if (desc.cleanHeader === 'nis' && typeof cellVal === 'string') {
+        const digits = stripNisSymbols(cellVal);
+        if (digits) normalizedRawCell = digits;
+      } else if (desc.cleanHeader === 'nis' && typeof cellVal === 'number' && Number.isFinite(cellVal)) {
+        normalizedRawCell = String(Math.trunc(cellVal));
+      }
+
+      let parsedVal: any = normalizedRawCell;
+      if (typeof normalizedRawCell === 'string') {
+        const trimmed = normalizedRawCell.trim();
+        const lower = trimmed.toLowerCase();
+        if (desc.isBooleanHeader && (lower === 'ya' || lower === 'true' || lower === 'sudah')) {
+          parsedVal = true;
+        } else if (desc.isBooleanHeader && (lower === 'belum' || lower === 'false' || lower === 'tidak')) {
+          parsedVal = false;
+        } else if (!desc.skipNumeric && trimmed !== '' && !isNaN(Number(trimmed))) {
+          parsedVal = Number(trimmed);
+        }
+      }
+
+      if (record[desc.primaryKey] === undefined || record[desc.primaryKey] === '' || parsedVal !== '') {
+        record[desc.primaryKey] = parsedVal;
+      }
+      if (desc.cleanHeader === 'idjurusan' && normalizedRawCell) {
+        const code = generateJurusanCode(String(normalizedRawCell)) || String(normalizedRawCell).trim();
+        record.idJurusan = code;
+        if (!record.jurusan) {
+          record.jurusan = resolveJurusanDisplayName(normalizedRawCell);
+        }
+      } else if (desc.cleanHeader === 'jurusan') {
+        const resolved = resolveJurusanDisplayName(normalizedRawCell || record.idJurusan);
+        if (resolved) record.jurusan = resolved;
+      }
+      record[desc.header] = normalizedRawCell;
+    }
+
+    if (!record.jurusan && record.idJurusan) {
+      record.jurusan = resolveJurusanDisplayName(record.idJurusan);
+    }
+    if (
+      !record.idJurusan &&
+      record.jurusan &&
+      (sheetName === 'Master_Siswa_XI' || sheetName === 'Master_Siswa' || sheetName === 'Master_Kelas_Walas')
+    ) {
+      record.idJurusan = generateJurusanCode(String(record.jurusan));
+    }
+    if (sheetName === 'Master_DUDI') {
+      if (!record.noTelpDudi && record.kontakPic) {
+        record.noTelpDudi = record.kontakPic;
+      }
+      if (!record.kontakPic && record.noTelpDudi) {
+        record.kontakPic = record.noTelpDudi;
+      }
+      if (!record.metodeTtdDudi) {
+        record.metodeTtdDudi = 'QR Code Digital';
+      }
+    }
+    if (
+      sheetName === 'data_plotting' ||
+      sheetName === 'Plotting_Pemberangkatan' ||
+      sheetName === 'Nilai_Dan_Sertifikat'
+    ) {
+      if (!record.dudiTujuan && record.namaDudi) {
+        record.dudiTujuan = record.namaDudi;
+      }
+      if (!record.namaDudi && record.dudiTujuan) {
+        record.namaDudi = record.dudiTujuan;
+      }
+    }
+
+    const sheetRowNum =
+      typeof raw._sheetRowNumber === 'number' && raw._sheetRowNumber >= 2
+        ? raw._sheetRowNumber
+        : resolvedRowIndex + 2;
+    record._sheetRowNumber = sheetRowNum;
+
+    if (!record.id) {
+      record.id =
+        record.ID ||
+        record.No_Pengajuan ||
+        record.noPengajuan ||
+        record.ID_Perizinan ||
+        record.noPerizinan ||
+        record.ID_Penempatan ||
+        record.idPenempatan ||
+        record.ID_Monitoring ||
+        record.idMonitoring ||
+        record.ID_Terbit ||
+        record.idTerbit ||
+        record.NIS ||
+        record.nis ||
+        `row_${sheetRowNum}`;
+    }
+
+    if (
+      (sheetName === 'Monitoring_5_Tahap' || sheetName.startsWith('Monitoring_')) &&
+      (!record.nis || !record.namaSiswa)
+    ) {
+      const rawDaftar = String(record.daftarSiswa || record.Daftar_Siswa || '').trim();
+      if (rawDaftar) {
+        const match = rawDaftar.match(/^(.*?)\s*\(([^)]+)\)\s*$/);
+        if (match) {
+          if (!record.namaSiswa && match[1].trim()) {
+            record.namaSiswa = match[1].trim();
+          }
+          if (!record.nis) {
+            const digits = stripNisSymbols(match[2]);
+            if (digits) record.nis = digits;
+          }
+        } else if (!record.namaSiswa) {
+          record.namaSiswa = rawDaftar;
+        }
+      }
+    }
+
+    return record;
+  }
+
+  private prepareNormalizationPlan(sheetName: string, rawRows: any[]) {
+    const blueprintHeaders = this.getHeadersForSheet(sheetName);
+    const headerSet = new Set<string>(blueprintHeaders);
+    const validRows: any[] = [];
+    for (let i = 0; i < rawRows.length; i++) {
+      const raw = rawRows[i];
+      if (!raw || typeof raw !== 'object') continue;
+      validRows.push(raw);
+      const keys = Object.keys(raw);
+      for (let k = 0; k < keys.length; k++) {
+        const key = keys[k];
+        if (key !== '_sheetRowNumber') headerSet.add(key);
+      }
+    }
+    const headers = Array.from(headerSet);
+    const headerDescriptors = headers.map((header) => {
+      const aliases = this.getFieldAliases(sheetName, header);
+      const primaryKey = aliases[0] || header.charAt(0).toLowerCase() + header.slice(1);
+      const cleanHeader = GoogleDriveSheetService.normalizeKey(header);
+      const upperHeader = header.toUpperCase();
+      return {
+        header,
+        cleanHeader,
+        primaryKey,
+        aliases,
+        isBooleanHeader: GoogleDriveSheetService.BOOLEAN_HEADER_KEYS.has(cleanHeader),
+        isDateHeader: GoogleDriveSheetService.DATE_HEADER_KEYS.has(cleanHeader),
+        skipNumeric:
+          upperHeader.includes('NIS') ||
+          upperHeader.includes('NIK') ||
+          upperHeader.includes('NO_') ||
+          upperHeader.includes('KONTAK') ||
+          upperHeader.includes('HP') ||
+          upperHeader.includes('NIP') ||
+          upperHeader.includes('PIN') ||
+          upperHeader.includes('TELEPON') ||
+          upperHeader.includes('SERI'),
+      };
+    });
+    return { validRows, headers, headerDescriptors };
+  }
+
   /**
    * Normalizes raw row objects returned by GAS Web App / Server Proxy
    * into the exact same typed/aliased record shape used by all UI modules.
@@ -712,55 +929,78 @@ export class GoogleDriveSheetService {
   public normalizeExternalRows(sheetName: string, rawRows: any[]): any[] {
     if (!Array.isArray(rawRows) || rawRows.length === 0) return [];
     const seenIds = new Set<string>();
-    const blueprintHeaders = this.getHeadersForSheet(sheetName);
+    const { validRows, headers, headerDescriptors } = this.prepareNormalizationPlan(sheetName, rawRows);
 
-    return rawRows
-      .filter((raw) => raw && typeof raw === 'object')
-      .map((raw, idx) => {
-        const dynamicKeys = Object.keys(raw).filter((k) => k !== '_sheetRowNumber');
-        const headerSet = new Set<string>(blueprintHeaders);
-        dynamicKeys.forEach((k) => headerSet.add(k));
-        const headers = Array.from(headerSet);
+    return validRows.map((raw, idx) => {
+      const resolvedRowIndex =
+        typeof raw._sheetRowNumber === 'number' && raw._sheetRowNumber >= 2
+          ? raw._sheetRowNumber - 2
+          : idx;
+      const rec = this.buildNormalizedRowRecord(
+        sheetName,
+        headers,
+        headerDescriptors,
+        raw,
+        resolvedRowIndex
+      );
+      const baseId = String(rec.id || `row_${rec._sheetRowNumber}`);
+      if (seenIds.has(baseId)) {
+        rec.id = `${baseId}#r${rec._sheetRowNumber}`;
+      } else {
+        rec.id = baseId;
+      }
+      seenIds.add(rec.id);
+      return rec;
+    });
+  }
 
-        const rowValues = headers.map((header) => {
-          if (raw[header] !== undefined && raw[header] !== null) return raw[header];
-          const aliases = this.getFieldAliases(sheetName, header);
-          for (const alias of aliases) {
-            if (raw[alias] !== undefined && raw[alias] !== null) return raw[alias];
-          }
-          const cleanHeader = header.toLowerCase().replace(/[^a-z0-9]/g, '');
-          for (const recKey of dynamicKeys) {
-            if (
-              recKey.toLowerCase().replace(/[^a-z0-9]/g, '') === cleanHeader &&
-              raw[recKey] !== undefined &&
-              raw[recKey] !== null
-            ) {
-              return raw[recKey];
-            }
-          }
-          return '';
-        });
+  /**
+   * Versi non-blocking yang melakukan yield ke event loop setiap chunk baris agar
+   * halaman admin seperti Pengajuan PKL tetap responsif saat sinkronisasi ribuan baris.
+   */
+  public async normalizeExternalRowsAsync(
+    sheetName: string,
+    rawRows: any[],
+    chunkSize: number = 160
+  ): Promise<any[]> {
+    if (!Array.isArray(rawRows) || rawRows.length === 0) return [];
+    if (rawRows.length <= chunkSize) {
+      return this.normalizeExternalRows(sheetName, rawRows);
+    }
 
+    const seenIds = new Set<string>();
+    const { validRows, headers, headerDescriptors } = this.prepareNormalizationPlan(sheetName, rawRows);
+    const out: any[] = new Array(validRows.length);
+
+    for (let start = 0; start < validRows.length; start += chunkSize) {
+      const end = Math.min(start + chunkSize, validRows.length);
+      for (let idx = start; idx < end; idx++) {
+        const raw = validRows[idx];
         const resolvedRowIndex =
           typeof raw._sheetRowNumber === 'number' && raw._sheetRowNumber >= 2
             ? raw._sheetRowNumber - 2
             : idx;
-
-        const rec = this.rowToRecord(sheetName, headers, rowValues, resolvedRowIndex);
-        const sheetRowNumber =
-          typeof raw._sheetRowNumber === 'number' && raw._sheetRowNumber >= 2
-            ? raw._sheetRowNumber
-            : resolvedRowIndex + 2;
-        rec._sheetRowNumber = sheetRowNumber;
-
-        const baseId = String(rec.id || `row_${sheetRowNumber}`);
+        const rec = this.buildNormalizedRowRecord(
+          sheetName,
+          headers,
+          headerDescriptors,
+          raw,
+          resolvedRowIndex
+        );
+        const baseId = String(rec.id || `row_${rec._sheetRowNumber}`);
         if (seenIds.has(baseId)) {
-          rec.id = `${baseId}#r${sheetRowNumber}`;
+          rec.id = `${baseId}#r${rec._sheetRowNumber}`;
         } else {
           rec.id = baseId;
         }
         seenIds.add(rec.id);
-        return rec;
-      });
+        out[idx] = rec;
+      }
+      if (end < validRows.length) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      }
+    }
+
+    return out;
   }
 }

@@ -19,6 +19,7 @@ import {
   ClipboardCheck,
   Briefcase,
   Settings,
+  BookOpenCheck,
 } from 'lucide-react';
 import { UserRole } from '../core/types/schema';
 import { getSidebarModuleItems, isModuleAllowedForRole } from '../core/moduleRegistry';
@@ -35,6 +36,7 @@ interface SidebarProps {
   onOpenSheetConfig?: () => void;
   onOpenTemplateManager?: () => void;
   onOpenAccountManager?: () => void;
+  onOpenRaportCriteria?: () => void;
   isOpenMobile: boolean;
   onCloseMobile: () => void;
 }
@@ -50,9 +52,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenSheetConfig,
   onOpenTemplateManager,
   onOpenAccountManager,
+  onOpenRaportCriteria,
   isOpenMobile,
   onCloseMobile,
 }) => {
+  const isPokjaHubind =
+    userRole === 'SuperAdmin' || userRole === 'Hubin' || userRole === 'Pokja';
   const [openGroups, setOpenGroups] = useState<Record<GroupKey, boolean>>({
     master: true,
     operasional: true,
@@ -137,17 +142,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
         }}
         className={`w-full ${
           compact ? 'min-h-9 py-1.5' : 'min-h-10 py-2'
-        } flex items-center gap-2.5 px-3 rounded-lg text-[13px] font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+        } flex items-center gap-2.5 px-3 rounded-lg text-[13px] font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 ${
           isActive
-            ? 'bg-blue-600 text-white font-semibold'
+            ? 'bg-[#1D4ED8] text-white font-semibold'
             : compact
-            ? 'text-slate-400 hover:text-white hover:bg-slate-800/80'
-            : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
+            ? 'text-slate-300/80 hover:text-white hover:bg-white/10'
+            : 'text-slate-200 hover:text-white hover:bg-white/10'
         }`}
       >
         <Icon
           className={`w-4 h-4 shrink-0 ${
-            isActive ? 'text-white' : compact ? 'text-slate-500' : 'text-slate-400'
+            isActive ? 'text-white' : compact ? 'text-slate-400' : 'text-slate-300'
           }`}
         />
         <span className="truncate">{item.label}</span>
@@ -167,10 +172,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
         type="button"
         onClick={() => toggleGroup(groupKey)}
         aria-expanded={isOpen}
-        className={`w-full min-h-9 flex items-center justify-between px-3 py-1.5 rounded-lg text-[11px] font-semibold uppercase tracking-wider transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+        className={`w-full min-h-9 flex items-center justify-between px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 ${
           hasActiveChild
-            ? 'text-blue-300 bg-slate-800/60'
-            : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/40'
+            ? 'text-blue-200 bg-white/10'
+            : 'text-slate-300 hover:text-white hover:bg-white/5'
         }`}
       >
         <span className="flex items-center gap-2 min-w-0">
@@ -178,9 +183,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <span className="truncate">{title}</span>
         </span>
         {isOpen ? (
-          <ChevronDown className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+          <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
         ) : (
-          <ChevronRight className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+          <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
         )}
       </button>
     );
@@ -197,7 +202,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       )}
 
       <aside
-        className={`fixed lg:static top-0 bottom-0 left-0 z-50 lg:z-20 w-64 h-full bg-slate-900 text-slate-300 flex flex-col justify-between transition-transform duration-200 border-r border-slate-800 shrink-0 ${
+        className={`fixed lg:static top-0 bottom-0 left-0 z-50 lg:z-20 w-64 h-full bg-[#0D2645] text-slate-200 flex flex-col justify-between transition-transform duration-200 border-r border-[#1a365d] shrink-0 ${
           isOpenMobile ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
         }`}
       >
@@ -231,12 +236,25 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
 
           {/* Group 1 (TOP): Master Data (Hidden when role has 0 master items) */}
-          {masterDataItems.length > 0 && (
+          {(masterDataItems.length > 0 || (isPokjaHubind && Boolean(onOpenRaportCriteria))) && (
             <div className="space-y-1">
               {renderGroupHeader('master', 'Master Data', Database, isMasterActive)}
               {openGroups.master && (
                 <div className="space-y-0.5 pl-1">
                   {masterDataItems.map((item) => renderNavItem(item))}
+                  {isPokjaHubind && onOpenRaportCriteria && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onOpenRaportCriteria();
+                        onCloseMobile();
+                      }}
+                      className="w-full min-h-10 py-2 flex items-center gap-2.5 px-3 rounded-lg text-[13px] font-medium text-slate-200 hover:text-white hover:bg-white/10 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+                    >
+                      <BookOpenCheck className="w-4 h-4 shrink-0 text-slate-300" />
+                      <span className="truncate">Kriteria Deskripsi Raport</span>
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -268,7 +286,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
           {/* Group 4: Sistem & Server (Strictly SuperAdmin Only) */}
           {userRole === 'SuperAdmin' && (
-            <div className="space-y-1 pt-2 border-t border-slate-800/80">
+            <div className="space-y-1 pt-2 border-t border-white/10">
               {renderGroupHeader('sistem', 'Sistem & Server', Settings, isSistemActive)}
 
               {openGroups.sistem && (
@@ -279,15 +297,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       onSelectModule('workspace');
                       onCloseMobile();
                     }}
-                    className={`w-full min-h-10 flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                    className={`w-full min-h-10 flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 ${
                       currentModule === 'workspace'
-                        ? 'bg-blue-600 text-white font-semibold'
-                        : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
+                        ? 'bg-[#1D4ED8] text-white font-semibold'
+                        : 'text-slate-200 hover:text-white hover:bg-white/10'
                     }`}
                   >
                     <FolderSync
                       className={`w-4 h-4 shrink-0 ${
-                        currentModule === 'workspace' ? 'text-white' : 'text-slate-400'
+                        currentModule === 'workspace' ? 'text-white' : 'text-slate-300'
                       }`}
                     />
                     <span className="truncate">Pusat Berkas &amp; Server</span>
@@ -364,12 +382,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
           )}
         </div>
 
-        {/* Footer Role Summary */}
-        <div className="p-3 border-t border-slate-800 shrink-0">
-          <div className="px-3 py-2 bg-slate-800/60 rounded-lg flex items-center justify-between text-xs text-slate-400">
-            <span>Peran Aktif</span>
-            <span className="font-semibold text-white">{userRole}</span>
-          </div>
+        {/* Footer Role Summary (Unboxed typographic row) */}
+        <div className="px-5 py-3.5 border-t border-white/10 shrink-0 flex items-center justify-between text-xs text-slate-300">
+          <span className="text-slate-400">Peran Aktif</span>
+          <span className="font-semibold text-white">{userRole}</span>
         </div>
       </aside>
     </>

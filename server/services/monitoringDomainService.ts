@@ -10,8 +10,12 @@ import { getFirestoreWorkspaceConfig } from '../config/runtimeConfig';
 import {
   fetchLiveSheetViaGas,
   invalidateSheetCacheEntry,
-  writeLiveSheetViaGas,
 } from './sheetsTransport';
+import {
+  coalescedCreateSheetRow,
+  coalescedUpdateSheetRow,
+  pacedBatchWriteSheet,
+} from './writeCoalescer';
 
 export interface SyncDudiContactInput {
   dudiId?: string;
@@ -76,7 +80,7 @@ export async function syncDudiContactToMasterAndPengajuan(
       nextJamKerja !== currJamKerja;
 
     if (hasChanges) {
-      await writeLiveSheetViaGas('Master_DUDI', 'UPDATE', {
+      await coalescedUpdateSheetRow(undefined, 'Master_DUDI', {
         ...existingDudi,
         id: resolvedId,
         ID: resolvedId,
@@ -100,7 +104,7 @@ export async function syncDudiContactToMasterAndPengajuan(
       targetDudiId && !targetDudiId.includes('::')
         ? targetDudiId
         : `DUD-${Date.now().toString(36).toUpperCase()}`;
-    await writeLiveSheetViaGas('Master_DUDI', 'CREATE', {
+    await coalescedCreateSheetRow(undefined, 'Master_DUDI', {
       id: newDudiId,
       ID: newDudiId,
       Nama_DUDI: targetDudiNameRaw,
@@ -146,7 +150,7 @@ export interface UpsertNilaiSertifikatInput {
  * student/DUDI display & grade rollup columns are populated via Row-1 ARRAYFORMULA.
  */
 export async function upsertNilaiDanSertifikat(input: UpsertNilaiSertifikatInput): Promise<void> {
-  const plottingRes = await fetchLiveSheetViaGas('data_plotting', true).catch(() => ({ rows: [] as any[] }));
+  const plottingRes = await fetchLiveSheetViaGas('data_plotting', false).catch(() => ({ rows: [] as any[] }));
   const cleanNis = stripNisSymbols(input.nis) || String(input.nis || '').trim();
   const idPenempatan = String(input.idPenempatan || `PLT-${cleanNis}`).trim();
 
@@ -172,7 +176,7 @@ export async function upsertNilaiDanSertifikat(input: UpsertNilaiSertifikatInput
   if (existingRow) {
     const existingId = pickField(existingRow, 'ID_Penempatan', 'idPenempatan', 'id') || idPenempatan;
     const existingDudiId = pickField(existingRow, 'ID_DUDI', 'idDudi') || resolvedDudiId;
-    await writeLiveSheetViaGas('data_plotting', 'UPDATE', {
+    await coalescedUpdateSheetRow(undefined, 'data_plotting', {
       id: existingId,
       ID_Penempatan: existingId,
       idPenempatan: existingId,
@@ -200,7 +204,7 @@ export async function upsertNilaiDanSertifikat(input: UpsertNilaiSertifikatInput
   }
 
   const nextPlacementStatus = input.statusPenempatan || 'Sedang PKL';
-  await writeLiveSheetViaGas('data_plotting', 'CREATE', {
+  await coalescedCreateSheetRow(undefined, 'data_plotting', {
     id: idPenempatan,
     ID_Penempatan: idPenempatan,
     idPenempatan,
@@ -221,6 +225,135 @@ export async function upsertNilaiDanSertifikat(input: UpsertNilaiSertifikatInput
     Tgl_Terbit: input.tglTerbit,
     tanggalTerbit: input.tglTerbit,
   });
+}
+
+export async function upsertBatchNilaiDanSertifikat(
+  inputs: UpsertNilaiSertifikatInput[]
+): Promise<number> {
+  if (!Array.isArray(inputs) || inputs.length === 0) return 0;
+  if (inputs.length === 1) {
+    await upsertNilaiDanSertifikat(inputs[0]);
+    return 1;
+  }
+
+  const needsDudiLookup = inputs.some((item) => !String(item.idDudi || '').trim() && Boolean(item.namaDudi));
+  const [plottingRes, dudiRes] = await Promise.all([
+    fetchLiveSheetViaGas('data_plotting', false).catch(() => ({ rows: [] as any[] })),
+    needsDudiLookup
+      ? fetchLiveSheetViaGas('Master_DUDI', false).catch(() => ({ rows: [] as any[] }))
+      : Promise.resolve({ rows: [] as any[] }),
+  ]);
+
+  const plottingRows = Array.isArray(plottingRes.rows) ? plottingRes.rows : [];
+  const dudiRows = Array.isArray(dudiRes.rows) ? dudiRes.rows : [];
+
+  const dudiIdByName = new Map<string, string>();
+  for (const d of dudiRows) {
+    const nm = normalizeStr(pickField(d, 'Nama_DUDI', 'namaDudi'));
+    const id = pickField(d, 'ID', 'id');
+    if (nm && id && !dudiIdByName.has(nm)) {
+      dudiIdByName.set(nm, id);
+    }
+  }
+
+  const plottingByNis = new Map<string, any>();
+  const plottingByPlt = new Map<string, any>();
+  for (const row of plottingRows) {
+    const rNis = stripNisSymbols(pickField(row, 'NIS', 'nis')) || pickField(row, 'NIS', 'nis');
+    const rPlt = pickField(row, 'ID_Penempatan', 'idPenempatan', 'id');
+    if (rNis && !plottingByNis.has(rNis)) plottingByNis.set(rNis, row);
+    if (rPlt && !plottingByPlt.has(rPlt)) plottingByPlt.set(rPlt, row);
+  }
+
+  const rowsToUpdate: any[] = [];
+  const rowsToCreate: any[] = [];
+
+  for (const input of inputs) {
+    const cleanNis = stripNisSymbols(input.nis) || String(input.nis || '').trim();
+    const idPenempatan = String(input.idPenempatan || `PLT-${cleanNis}`).trim();
+    let resolvedDudiId = String(input.idDudi || '').trim();
+    if (!resolvedDudiId && input.namaDudi) {
+      resolvedDudiId = dudiIdByName.get(normalizeStr(input.namaDudi)) || '';
+    }
+
+    const existingRow =
+      (idPenempatan ? plottingByPlt.get(idPenempatan) : undefined) ||
+      (cleanNis ? plottingByNis.get(cleanNis) : undefined);
+
+    if (existingRow) {
+      const existingId = pickField(existingRow, 'ID_Penempatan', 'idPenempatan', 'id') || idPenempatan;
+      const existingDudiId = pickField(existingRow, 'ID_DUDI', 'idDudi') || resolvedDudiId;
+      rowsToUpdate.push({
+        id: existingId,
+        ID_Penempatan: existingId,
+        idPenempatan: existingId,
+        _sheetRowNumber: existingRow._sheetRowNumber,
+        NIS: cleanNis || pickField(existingRow, 'NIS', 'nis'),
+        nis: cleanNis || pickField(existingRow, 'NIS', 'nis'),
+        ID_DUDI: existingDudiId,
+        idDudi: existingDudiId,
+        ...(input.statusPenempatan
+          ? {
+              Status_Penempatan: input.statusPenempatan,
+              statusPenempatan: input.statusPenempatan,
+            }
+          : {}),
+        No_Seri_Blangko: pickField(existingRow, 'No_Seri_Blangko', 'noSeriBlangko'),
+        noSeriBlangko: pickField(existingRow, 'No_Seri_Blangko', 'noSeriBlangko'),
+        Status_Blangko: pickField(existingRow, 'Status_Blangko', 'statusBlangko') || 'Tersedia',
+        statusBlangko: pickField(existingRow, 'Status_Blangko', 'statusBlangko') || 'Tersedia',
+        Status_Raport: 'Siap Cetak',
+        statusRaport: 'Siap Cetak',
+        Tgl_Terbit: pickField(existingRow, 'Tgl_Terbit', 'tanggalTerbit') || input.tglTerbit,
+        tanggalTerbit: pickField(existingRow, 'Tgl_Terbit', 'tanggalTerbit') || input.tglTerbit,
+      });
+    } else {
+      const nextPlacementStatus = input.statusPenempatan || 'Sedang PKL';
+      rowsToCreate.push({
+        id: idPenempatan,
+        ID_Penempatan: idPenempatan,
+        idPenempatan,
+        NIS: cleanNis,
+        nis: cleanNis,
+        ID_DUDI: resolvedDudiId,
+        idDudi: resolvedDudiId,
+        Nama_DUDI: input.namaDudi || '',
+        namaDudi: input.namaDudi || '',
+        Status_Penempatan: nextPlacementStatus,
+        statusPenempatan: nextPlacementStatus,
+        No_Seri_Blangko: '',
+        noSeriBlangko: '',
+        Status_Blangko: 'Tersedia',
+        statusBlangko: 'Tersedia',
+        Status_Raport: 'Siap Cetak',
+        statusRaport: 'Siap Cetak',
+        Tgl_Terbit: input.tglTerbit,
+        tanggalTerbit: input.tglTerbit,
+      });
+    }
+  }
+
+  const cfg = await getFirestoreWorkspaceConfig().catch(() => null);
+  if (rowsToUpdate.length === 1) {
+    await coalescedUpdateSheetRow(cfg?.spreadsheetId, 'data_plotting', rowsToUpdate[0]);
+  } else if (rowsToUpdate.length > 1) {
+    await pacedBatchWriteSheet(cfg?.spreadsheetId, 'data_plotting', 'BULK_UPDATE', {
+      ids: rowsToUpdate.map((r) => r.id),
+      updatedRows: rowsToUpdate,
+    });
+  }
+
+  if (rowsToCreate.length === 1) {
+    await coalescedCreateSheetRow(cfg?.spreadsheetId, 'data_plotting', rowsToCreate[0]);
+  } else if (rowsToCreate.length > 1) {
+    await pacedBatchWriteSheet(cfg?.spreadsheetId, 'data_plotting', 'IMPORT', rowsToCreate);
+  }
+
+  if (cfg?.spreadsheetId) {
+    invalidateSheetCacheEntry(cfg.spreadsheetId, 'data_plotting');
+  }
+
+  return inputs.length;
 }
 
 const CLOSED_PLACEMENT_STATUSES = new Set([
@@ -245,14 +378,14 @@ export async function syncStudentsCompletedPklStatus(params: {
   if (targetNisSet.size === 0 && targetPltSet.size === 0) return 0;
 
   const [plottingRes, siswaPrimaryRes] = await Promise.all([
-    fetchLiveSheetViaGas('data_plotting', true).catch(() => ({ rows: [] as any[] })),
-    fetchLiveSheetViaGas('Master_Siswa_XI', true).catch(() => ({ rows: [] as any[] })),
+    fetchLiveSheetViaGas('data_plotting', false).catch(() => ({ rows: [] as any[] })),
+    fetchLiveSheetViaGas('Master_Siswa_XI', false).catch(() => ({ rows: [] as any[] })),
   ]);
 
   let siswaSheetName = 'Master_Siswa_XI';
   let siswaRows = Array.isArray(siswaPrimaryRes.rows) ? siswaPrimaryRes.rows : [];
   if (siswaRows.length === 0) {
-    const siswaFallback = await fetchLiveSheetViaGas('Master_Siswa', true).catch(() => ({
+    const siswaFallback = await fetchLiveSheetViaGas('Master_Siswa', false).catch(() => ({
       rows: [] as any[],
     }));
     if (Array.isArray(siswaFallback.rows) && siswaFallback.rows.length > 0) {
@@ -339,25 +472,25 @@ export async function syncStudentsCompletedPklStatus(params: {
     }
   });
 
+  const cfg = await getFirestoreWorkspaceConfig().catch(() => null);
   if (plottingUpdates.length === 1) {
-    await writeLiveSheetViaGas('data_plotting', 'UPDATE', plottingUpdates[0]);
+    await coalescedUpdateSheetRow(cfg?.spreadsheetId, 'data_plotting', plottingUpdates[0]);
   } else if (plottingUpdates.length > 1) {
-    await writeLiveSheetViaGas('data_plotting', 'BULK_UPDATE', {
+    await pacedBatchWriteSheet(cfg?.spreadsheetId, 'data_plotting', 'BULK_UPDATE', {
       ids: plottingUpdates.map((r) => r.id),
       updatedRows: plottingUpdates,
     });
   }
 
   if (siswaUpdates.length === 1) {
-    await writeLiveSheetViaGas(siswaSheetName, 'UPDATE', siswaUpdates[0]);
+    await coalescedUpdateSheetRow(cfg?.spreadsheetId, siswaSheetName, siswaUpdates[0]);
   } else if (siswaUpdates.length > 1) {
-    await writeLiveSheetViaGas(siswaSheetName, 'BULK_UPDATE', {
+    await pacedBatchWriteSheet(cfg?.spreadsheetId, siswaSheetName, 'BULK_UPDATE', {
       ids: siswaUpdates.map((r) => r.id),
       updatedRows: siswaUpdates,
     });
   }
 
-  const cfg = await getFirestoreWorkspaceConfig().catch(() => null);
   if (cfg?.spreadsheetId) {
     invalidateSheetCacheEntry(cfg.spreadsheetId, 'data_plotting');
     invalidateSheetCacheEntry(cfg.spreadsheetId, 'Master_Siswa_XI');
@@ -445,7 +578,7 @@ export async function recordIssuedLetters(
   if (!Array.isArray(items) || items.length === 0) return [];
 
   const [existingRes, dudiRes, guruRes] = await Promise.all([
-    fetchLiveSheetViaGas('Log_Penerbitan_Surat', true).catch(() => ({ rows: [] as any[] })),
+    fetchLiveSheetViaGas('Log_Penerbitan_Surat', false).catch(() => ({ rows: [] as any[] })),
     fetchLiveSheetViaGas('Master_DUDI', false).catch(() => ({ rows: [] as any[] })),
     fetchLiveSheetViaGas('Master_Guru_Pendamping', false).catch(() => ({ rows: [] as any[] })),
   ]);
@@ -456,6 +589,8 @@ export async function recordIssuedLetters(
   const todayIso = getTodayWibIsoDate();
   const nowIso = new Date().toISOString();
   const results: IssuedLetterRecordDto[] = [];
+  const rowsToUpdateMap = new Map<string, Record<string, any>>();
+  const rowsToCreateMap = new Map<string, Record<string, any>>();
 
   for (let i = 0; i < items.length; i += 1) {
     const rawItem = items[i];
@@ -570,20 +705,42 @@ export async function recordIssuedLetters(
     };
 
     if (existingRow) {
-      await writeLiveSheetViaGas('Log_Penerbitan_Surat', 'UPDATE', {
-        ...recordPayload,
-        _sheetRowNumber: existingRow._sheetRowNumber,
-      });
+      if (rowsToCreateMap.has(idTerbit)) {
+        rowsToCreateMap.set(idTerbit, recordPayload);
+      } else {
+        rowsToUpdateMap.set(idTerbit, {
+          ...recordPayload,
+          _sheetRowNumber: existingRow._sheetRowNumber,
+        });
+      }
       existingRows[existingIdx] = { ...existingRow, ...recordPayload };
     } else {
-      await writeLiveSheetViaGas('Log_Penerbitan_Surat', 'CREATE', recordPayload);
+      rowsToCreateMap.set(idTerbit, recordPayload);
       existingRows.push(recordPayload);
     }
 
     results.push(mapRawIssuedLetterRow(recordPayload, existingIdx >= 0 ? existingIdx : existingRows.length - 1));
   }
 
+  const rowsToUpdate = Array.from(rowsToUpdateMap.values());
+  const rowsToCreate = Array.from(rowsToCreateMap.values());
+
   const cfg = await getFirestoreWorkspaceConfig().catch(() => null);
+  if (rowsToUpdate.length === 1) {
+    await coalescedUpdateSheetRow(cfg?.spreadsheetId, 'Log_Penerbitan_Surat', rowsToUpdate[0]);
+  } else if (rowsToUpdate.length > 1) {
+    await pacedBatchWriteSheet(cfg?.spreadsheetId, 'Log_Penerbitan_Surat', 'BULK_UPDATE', {
+      ids: rowsToUpdate.map((r) => r.id),
+      updatedRows: rowsToUpdate,
+    });
+  }
+
+  if (rowsToCreate.length === 1) {
+    await coalescedCreateSheetRow(cfg?.spreadsheetId, 'Log_Penerbitan_Surat', rowsToCreate[0]);
+  } else if (rowsToCreate.length > 1) {
+    await pacedBatchWriteSheet(cfg?.spreadsheetId, 'Log_Penerbitan_Surat', 'IMPORT', rowsToCreate);
+  }
+
   if (cfg?.spreadsheetId) {
     invalidateSheetCacheEntry(cfg.spreadsheetId, 'Log_Penerbitan_Surat');
   }
@@ -603,7 +760,7 @@ export async function revokeIssuedLetter(params: {
     return { revoked: false };
   }
 
-  const existingRes = await fetchLiveSheetViaGas('Log_Penerbitan_Surat', true).catch(() => ({
+  const existingRes = await fetchLiveSheetViaGas('Log_Penerbitan_Surat', false).catch(() => ({
     rows: [] as any[],
   }));
   const rows = Array.isArray(existingRes.rows) ? existingRes.rows : [];
@@ -632,11 +789,12 @@ export async function revokeIssuedLetter(params: {
   }
 
   let lastIdTerbit = '';
+  const updates: Record<string, any>[] = [];
   for (const row of matchingRows) {
     if (!isIssuedLetterStatusActive(row.Status_Terbit ?? row.statusTerbit)) continue;
     const rowIdTerbit = pickField(row, 'ID_Terbit', 'idTerbit', 'id');
     lastIdTerbit = rowIdTerbit || lastIdTerbit;
-    await writeLiveSheetViaGas('Log_Penerbitan_Surat', 'UPDATE', {
+    updates.push({
       ...row,
       id: rowIdTerbit,
       ID_Terbit: rowIdTerbit,
@@ -652,6 +810,15 @@ export async function revokeIssuedLetter(params: {
   }
 
   const cfg = await getFirestoreWorkspaceConfig().catch(() => null);
+  if (updates.length === 1) {
+    await coalescedUpdateSheetRow(cfg?.spreadsheetId, 'Log_Penerbitan_Surat', updates[0]);
+  } else if (updates.length > 1) {
+    await pacedBatchWriteSheet(cfg?.spreadsheetId, 'Log_Penerbitan_Surat', 'BULK_UPDATE', {
+      ids: updates.map((r) => r.id),
+      updatedRows: updates,
+    });
+  }
+
   if (cfg?.spreadsheetId) {
     invalidateSheetCacheEntry(cfg.spreadsheetId, 'Log_Penerbitan_Surat');
   }

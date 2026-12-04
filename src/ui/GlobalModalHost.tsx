@@ -37,6 +37,9 @@ const GoogleDocsTemplateManagerModal = lazy(() =>
 const AccountManagementModal = lazy(() =>
   import('./AccountManagementModal').then((m) => ({ default: m.AccountManagementModal }))
 );
+const RaportCriteriaModal = lazy(() =>
+  import('./RaportCriteriaModal').then((m) => ({ default: m.RaportCriteriaModal }))
+);
 
 export type GlobalOverlayModal =
   | 'login'
@@ -49,6 +52,7 @@ export type GlobalOverlayModal =
   | 'sheet_config'
   | 'auto_generate'
   | 'account'
+  | 'raport_criteria'
   | null;
 
 export interface DocsPreviewPayload {
@@ -157,6 +161,8 @@ export const GlobalModalHost: React.FC<GlobalModalHostProps> = ({
   onCurrentUserUpdated,
 }) => {
   const isSuperAdmin = userRole === 'SuperAdmin';
+  const isPokjaHubind =
+    userRole === 'SuperAdmin' || userRole === 'Hubin' || userRole === 'Pokja';
 
   return (
     <Suspense fallback={null}>
@@ -243,6 +249,15 @@ export const GlobalModalHost: React.FC<GlobalModalHostProps> = ({
           onClose={onCloseOverlay}
           currentUser={currentUser}
           onCurrentUserUpdated={onCurrentUserUpdated}
+        />
+      )}
+
+      {activeOverlay === 'raport_criteria' && isPokjaHubind && (
+        <RaportCriteriaModal
+          isOpen={true}
+          onClose={onCloseOverlay}
+          userRole={userRole}
+          onUpdated={onRefreshData}
         />
       )}
     </Suspense>

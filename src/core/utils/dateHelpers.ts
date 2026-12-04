@@ -57,6 +57,17 @@ function isValidYmd(year: number, month: number, day: number): boolean {
   return d.getUTCFullYear() === year && d.getUTCMonth() === month - 1 && d.getUTCDate() === day;
 }
 
+const WIB_CALENDAR_FORMATTER = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Jakarta',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false,
+});
+
 /**
  * Formats a Date object in Asia/Jakarta (WIB) calendar parts.
  */
@@ -68,26 +79,23 @@ export function getWibCalendarParts(date: Date = new Date()): {
   minute: string;
   second: string;
 } {
-  const formatter = new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Asia/Jakarta',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false,
-  });
-  const parts = formatter.formatToParts(date);
-  const pick = (type: string) => parts.find((p) => p.type === type)?.value || '00';
-  return {
-    year: Number(pick('year')),
-    month: Number(pick('month')),
-    day: Number(pick('day')),
-    hour: pick('hour'),
-    minute: pick('minute'),
-    second: pick('second'),
-  };
+  const parts = WIB_CALENDAR_FORMATTER.formatToParts(date);
+  let year = 0;
+  let month = 0;
+  let day = 0;
+  let hour = '00';
+  let minute = '00';
+  let second = '00';
+  for (let i = 0; i < parts.length; i += 1) {
+    const p = parts[i];
+    if (p.type === 'year') year = Number(p.value);
+    else if (p.type === 'month') month = Number(p.value);
+    else if (p.type === 'day') day = Number(p.value);
+    else if (p.type === 'hour') hour = p.value;
+    else if (p.type === 'minute') minute = p.value;
+    else if (p.type === 'second') second = p.value;
+  }
+  return { year, month, day, hour, minute, second };
 }
 
 /**

@@ -172,7 +172,7 @@ export const SpreadsheetConfigModal: React.FC<SpreadsheetConfigModalProps> = ({
                 <Calendar className="w-3.5 h-3.5 text-blue-600" />
                 <span>Link atau ID Database Cloud Server (TA {activeYear}):</span>
               </label>
-              <span className="text-[10px] text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full font-bold">
+              <span className="text-[11px] text-emerald-700 font-semibold">
                 Tahun Aktif
               </span>
             </div>
@@ -250,7 +250,7 @@ export const SpreadsheetConfigModal: React.FC<SpreadsheetConfigModalProps> = ({
                 Pergantian Tahun Ajaran (~1.000 Siswa/Tahun)
               </div>
               <p className="text-[11px] text-blue-800/90 leading-snug">
-                Buat file Spreadsheet baru untuk TA berikutnya sekaligus menyalin Master Jurusan, DUDI, Guru, &amp; Akun.
+                Buat Database Cloud Server baru untuk TA berikutnya sekaligus menyalin Master Jurusan, DUDI, Guru, &amp; Akun.
               </p>
             </div>
             <button

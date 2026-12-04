@@ -82,6 +82,11 @@ export interface GasUrlValidationResult {
   error?: string;
 }
 
+const ALLOWED_GAS_HOSTNAMES = new Set([
+  'script.google.com',
+  'script.googleusercontent.com',
+]);
+
 /**
  * Validates that a Google Apps Script Web App deployment URL is a public /exec endpoint.
  */
@@ -98,16 +103,38 @@ export function validateGasDeployUrl(rawUrl: string): GasUrlValidationResult {
     };
   }
 
-  if (!/^https?:\/\//i.test(normalizedUrl)) {
+  let parsed: URL;
+  try {
+    parsed = new URL(normalizedUrl);
+  } catch {
     return {
       valid: false,
       normalizedUrl,
       isWorkspaceUrl,
-      error: 'URL Endpoint Cloud Server tidak valid. Harus diawali https://...',
+      error: 'URL Endpoint Cloud Server tidak valid. Gunakan format https://script.google.com/.../exec',
     };
   }
 
-  if (/script\.google\.com\/home\/projects\//i.test(normalizedUrl) || /\/edit(\?|$|#)/i.test(normalizedUrl)) {
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password) {
+    return {
+      valid: false,
+      normalizedUrl,
+      isWorkspaceUrl,
+      error: 'URL Endpoint Cloud Server wajib menggunakan protokol HTTPS tanpa kredensial.',
+    };
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  if (!ALLOWED_GAS_HOSTNAMES.has(host)) {
+    return {
+      valid: false,
+      normalizedUrl,
+      isWorkspaceUrl,
+      error: 'Domain Endpoint tidak diizinkan. Hanya domain resmi script.google.com yang diperbolehkan.',
+    };
+  }
+
+  if (/script\.google\.com\/home\/projects\//i.test(normalizedUrl) || /\/edit(\?|$|#)/i.test(parsed.pathname)) {
     return {
       valid: false,
       normalizedUrl,
@@ -117,7 +144,7 @@ export function validateGasDeployUrl(rawUrl: string): GasUrlValidationResult {
     };
   }
 
-  if (/\/dev(\?|$)/i.test(normalizedUrl)) {
+  if (/\/dev$/i.test(parsed.pathname)) {
     return {
       valid: false,
       normalizedUrl,
@@ -127,7 +154,7 @@ export function validateGasDeployUrl(rawUrl: string): GasUrlValidationResult {
     };
   }
 
-  if (/script\.google\.com/i.test(normalizedUrl) && !/\/exec(\?|$)/i.test(normalizedUrl)) {
+  if (host === 'script.google.com' && !/\/exec$/i.test(parsed.pathname)) {
     return {
       valid: false,
       normalizedUrl,
@@ -139,7 +166,7 @@ export function validateGasDeployUrl(rawUrl: string): GasUrlValidationResult {
 
   return {
     valid: true,
-    normalizedUrl,
+    normalizedUrl: parsed.toString(),
     isWorkspaceUrl,
   };
 }
@@ -223,10 +250,35 @@ export async function safeFetchJson<T = any>(
         }, timeoutMs)
       : null;
 
+  const isSameOriginApi =
+    typeof input === 'string'
+      ? input.startsWith('/api/')
+      : input instanceof URL
+      ? input.pathname.startsWith('/api/')
+      : false;
+
+  const finalInit: RequestInit = {
+    ...fetchInit,
+    signal: controller.signal,
+    ...(isSameOriginApi
+      ? {
+          credentials: fetchInit.credentials ?? 'include',
+          headers: {
+            'X-Requested-With': 'hubin-spa',
+            ...(fetchInit.headers instanceof Headers
+              ? Object.fromEntries(fetchInit.headers.entries())
+              : Array.isArray(fetchInit.headers)
+              ? Object.fromEntries(fetchInit.headers)
+              : fetchInit.headers || {}),
+          },
+        }
+      : {}),
+  };
+
   let res: Response;
   let rawText: string;
   try {
-    res = await fetch(input, { ...fetchInit, signal: controller.signal });
+    res = await fetch(input, finalInit);
     rawText = await res.text();
   } catch (err: any) {
     if (timedOut || err?.name === 'AbortError') {

@@ -19,9 +19,10 @@ import {
 import { GoogleSheetClient } from '../core/GoogleSheetClient';
 import { PublicPortalClient } from '../core/PublicPortalClient';
 import { DudiService } from '../services/DudiService';
+import { MonitoringService } from '../services/MonitoringService';
 import { PengajuanService } from '../services/PengajuanService';
 import { SiswaService } from '../services/SiswaService';
-import { Dudi, Pengajuan, Siswa } from '../core/types/schema';
+import { Dudi, Monitoring, Pengajuan, Siswa } from '../core/types/schema';
 import {
   formatIndonesianDate,
   getRomanMonth,
@@ -31,6 +32,7 @@ import { getCanonicalNisDigits } from '../core/utils/relationHelpers';
 import { PrintPortal } from './PrintPortal';
 import { OfficialSchoolKop0708 } from './DocumentPrintTemplates';
 import { PreviewZoomMode, ResizablePaperPreview } from './ResizablePaperPreview';
+import { type DudiSignatureRenderMode } from './RaportPklSheet';
 import {
   QuickDocPreviewContent,
   QuickDocRenderOptions,
@@ -54,7 +56,8 @@ const ALL_DOC_TABS: DocTabMeta[] = [
   { id: 'monitoring', label: '5. Instrumen Monitoring', icon: Layers },
   { id: 'penarikan', label: '6. Surat Penarikan', icon: LogOut },
   { id: 'nilai', label: '7. Lembar Nilai DUDI', icon: FileCheck },
-  { id: 'blangko', label: '8. Blangko Sertifikat', icon: Award, isGold: true },
+  { id: 'raport', label: '8. Raport PKL Resmi', icon: FileText },
+  { id: 'blangko', label: '9. Blangko Sertifikat', icon: Award, isGold: true },
 ];
 
 const MODULE_DOC_CONTEXT: Record<
@@ -82,8 +85,8 @@ const MODULE_DOC_CONTEXT: Record<
     label: 'Monitoring 8 Tahap',
   },
   sertifikat: {
-    defaultType: 'blangko',
-    allowed: ['blangko', 'nilai'],
+    defaultType: 'raport',
+    allowed: ['raport', 'blangko', 'nilai'],
     label: 'Raport & Blangko',
   },
   siswa: {
@@ -95,6 +98,7 @@ const MODULE_DOC_CONTEXT: Record<
       'pengantaran',
       'penarikan',
       'nilai',
+      'raport',
       'blangko',
     ],
     label: 'Master Siswa',
@@ -206,9 +210,12 @@ export const GoogleDocsPreviewModal: React.FC<GoogleDocsPreviewModalProps> = ({
       return '';
     }
   });
+  const [dudiSignatureMode, setDudiSignatureMode] = useState<DudiSignatureRenderMode>('auto');
+  const [raportCriteria, setRaportCriteria] = useState(() => client.getRaportCriteria());
   const [dudiList, setDudiList] = useState<Dudi[]>([]);
   const [pengajuanList, setPengajuanList] = useState<Pengajuan[]>([]);
   const [siswaList, setSiswaList] = useState<Siswa[]>([]);
+  const [monitoringList, setMonitoringList] = useState<Monitoring[]>([]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -236,15 +243,25 @@ export const GoogleDocsPreviewModal: React.FC<GoogleDocsPreviewModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) return;
+    setDudiSignatureMode('auto');
+    setRaportCriteria(client.getRaportCriteria());
+    const unsub = client.addChangeListener(() => {
+      setRaportCriteria(client.getRaportCriteria());
+    });
     Promise.all([
       DudiService.getInstance().getAll().catch(() => [] as Dudi[]),
       PengajuanService.getInstance().getAll().catch(() => [] as Pengajuan[]),
       SiswaService.getInstance().getAll().catch(() => [] as Siswa[]),
-    ]).then(([dRows, pRows, sRows]) => {
+      MonitoringService.getInstance().getAll().catch(() => [] as Monitoring[]),
+    ]).then(([dRows, pRows, sRows, mRows]) => {
       setDudiList(dRows);
       setPengajuanList(pRows);
       setSiswaList(sRows);
+      setMonitoringList(mRows);
     });
+    return () => {
+      unsub();
+    };
   }, [isOpen]);
 
   const siswaByNis = useMemo(() => {
@@ -297,9 +314,12 @@ export const GoogleDocsPreviewModal: React.FC<GoogleDocsPreviewModalProps> = ({
     pengajuanList,
     siswaByNis,
     kepalaSekolah,
+    monitoringList,
+    raportCriteria,
+    dudiSignatureMode,
   };
 
-  const usesHubindKop = docType === 'perizinan';
+  const usesHubindKop = docType === 'perizinan' || docType === 'raport';
 
   const handlePrint = () => {
     if (activeStudentList.length === 0) return;
@@ -316,18 +336,18 @@ export const GoogleDocsPreviewModal: React.FC<GoogleDocsPreviewModalProps> = ({
         onClick={(e) => e.stopPropagation()}
       >
         {/* Modal Top Header */}
-        <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-3 bg-gradient-to-r from-slate-50 via-white to-amber-50/40 shrink-0">
+        <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-slate-50/70 shrink-0">
           <div className="flex items-center gap-2.5 flex-1 min-w-[200px]">
-            <div className="w-9 h-9 rounded-xl bg-amber-500 text-white flex items-center justify-center shadow-xs shrink-0">
-              <FileText className="w-5 h-5" />
+            <div className="w-9 h-9 rounded-lg bg-[#0D2645] text-white flex items-center justify-center shrink-0">
+              <FileText className="w-4 h-4" />
             </div>
             <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h3 className="text-sm font-bold text-slate-900 tracking-tight leading-snug">
+              <div className="flex flex-wrap items-baseline gap-2">
+                <h3 className="text-sm font-bold text-[#0D2645] tracking-tight leading-snug">
                   Cetak Dokumen — {moduleCtx.label}
                 </h3>
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200 whitespace-nowrap">
-                  TA {activeYear}
+                <span className="text-xs font-medium text-slate-500 whitespace-nowrap">
+                  · TA {activeYear}
                 </span>
               </div>
               <p className="text-[11px] text-slate-500 truncate">
@@ -417,6 +437,34 @@ export const GoogleDocsPreviewModal: React.FC<GoogleDocsPreviewModalProps> = ({
               </button>
             </div>
           </div>
+
+          {(docType === 'raport' || docType === 'blangko') && (
+            <div className="flex items-center gap-1.5">
+              <span className="text-slate-500 font-semibold text-[11px]">TTD DUDI:</span>
+              <div className="inline-flex p-0.5 bg-slate-200/80 rounded-xl border border-slate-300/80">
+                {(
+                  [
+                    { value: 'auto', label: 'Ikuti DUDI' },
+                    { value: 'qr', label: 'QR Code' },
+                    { value: 'wet', label: 'Stempel Basah' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => setDudiSignatureMode(opt.value)}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                      dudiSignatureMode === opt.value
+                        ? 'bg-white text-indigo-700 shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           {activeStudentList.length > 1 && (
             <div className="flex items-center gap-2">

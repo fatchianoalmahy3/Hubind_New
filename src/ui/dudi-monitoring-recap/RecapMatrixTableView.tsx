@@ -50,11 +50,13 @@ interface RecapMatrixTableViewProps {
   onUpdateSingleVerification: (
     student: StudentMatrixRow,
     log: StageLogEntry,
-    nextStatus: VerificationStatus
+    nextStatus: VerificationStatus,
+    opts?: { isBypass?: boolean }
   ) => Promise<void>;
   onBatchVerify: (
     targets: Array<{ student: StudentMatrixRow; log: StageLogEntry }>,
-    nextStatus: VerificationStatus
+    nextStatus: VerificationStatus,
+    opts?: { isBypass?: boolean }
   ) => Promise<void>;
   onConfirmSuperAdminBypassSingle: (student: StudentMatrixRow, log: StageLogEntry) => void;
   onOpenConfirmModal: (modal: ConfirmModalState) => void;
@@ -135,11 +137,19 @@ export const RecapMatrixTableView: React.FC<RecapMatrixTableViewProps> = ({
     }
 
     if (status === 'Tervalidasi Hubin') {
+      const detailHint = [
+        log.verifikasiKakomli ? `Kakomli: ${log.verifikasiKakomli}` : '',
+        log.verifikasiHubin ? `Hubin: ${log.verifikasiHubin}` : '',
+      ]
+        .filter(Boolean)
+        .join(' · ');
       return (
         <button
           type="button"
           onClick={() => onInspectTarget({ student, log })}
-          title={`Tahap ${stageNum}: Tervalidasi Hubin (${log.tanggal || '-'})`}
+          title={`Tahap ${stageNum}: Tervalidasi Hubin (${log.tanggal || '-'})${
+            detailHint ? ` | ${detailHint}` : ''
+          }`}
           className="w-full min-h-[34px] px-1.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 inline-flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-colors"
         >
           <CheckCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
@@ -153,7 +163,9 @@ export const RecapMatrixTableView: React.FC<RecapMatrixTableViewProps> = ({
         <button
           type="button"
           onClick={() => onInspectTarget({ student, log })}
-          title={`Tahap ${stageNum}: Tervalidasi Kakomli (${log.tanggal || '-'})`}
+          title={`Tahap ${stageNum}: Tervalidasi Kakomli (${log.tanggal || '-'})${
+            log.verifikasiKakomli ? ` | ${log.verifikasiKakomli}` : ''
+          }`}
           className="w-full min-h-[34px] px-1.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 inline-flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-colors"
         >
           <CheckCircle2 className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
@@ -375,7 +387,9 @@ export const RecapMatrixTableView: React.FC<RecapMatrixTableViewProps> = ({
                       confirmText: 'Ya, Bypass ke Hubin',
                       variant: 'danger',
                       onConfirm: async () => {
-                        await onBatchVerify(stageStats.terlaksanaTargets, 'Tervalidasi Hubin');
+                        await onBatchVerify(stageStats.terlaksanaTargets, 'Tervalidasi Hubin', {
+                          isBypass: true,
+                        });
                       },
                     })
                   }

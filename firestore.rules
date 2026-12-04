@@ -66,6 +66,29 @@ service cloud.firestore {
         && (!('perJurusan' in msc) || (msc.perJurusan is map && msc.perJurusan.size() <= 30));
     }
 
+    function isValidRaportTpCriterion(tp) {
+      return tp is map
+        && tp.keys().hasAll(['title', 'sb', 'bsh', 'mb', 'bb'])
+        && tp.keys().hasOnly(['title', 'sb', 'bsh', 'mb', 'bb'])
+        && tp.title is string && tp.title.size() >= 1 && tp.title.size() <= 220
+        && tp.sb is string && tp.sb.size() >= 1 && tp.sb.size() <= 500
+        && tp.bsh is string && tp.bsh.size() >= 1 && tp.bsh.size() <= 500
+        && tp.mb is string && tp.mb.size() >= 1 && tp.mb.size() <= 500
+        && tp.bb is string && tp.bb.size() >= 1 && tp.bb.size() <= 500;
+    }
+
+    function isValidRaportCriteria(rc) {
+      return rc is map
+        && rc.keys().hasAll(['tp1', 'tp2', 'tp3', 'tp4'])
+        && rc.keys().hasOnly(['tp1', 'tp2', 'tp3', 'tp4', 'catatanTemplate', 'perJurusan'])
+        && isValidRaportTpCriterion(rc.tp1)
+        && isValidRaportTpCriterion(rc.tp2)
+        && isValidRaportTpCriterion(rc.tp3)
+        && isValidRaportTpCriterion(rc.tp4)
+        && (!('catatanTemplate' in rc) || (rc.catatanTemplate is string && rc.catatanTemplate.size() <= 600))
+        && (!('perJurusan' in rc) || (rc.perJurusan is map && rc.perJurusan.size() <= 30));
+    }
+
     function isValidWorkspaceConfig(data) {
       return data.keys().hasAll([
           'activeYear', 'spreadsheetId', 'spreadsheetName', 'spreadsheetUrl',
@@ -75,7 +98,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'activeYear', 'spreadsheetId', 'spreadsheetName', 'spreadsheetUrl',
           'driveFolderUrl', 'gasDeployUrl', 'academicYears', 'templates',
-          'monitoringStageControl', 'updatedBy', 'updatedAt'
+          'monitoringStageControl', 'raportCriteria', 'updatedBy', 'updatedAt'
         ])
         && data.activeYear is string
         && data.activeYear.size() >= 4
@@ -99,6 +122,7 @@ service cloud.firestore {
         && data.templates.size() <= 15
         && (data.templates.size() == 0 || data.templates[0] is map)
         && (!('monitoringStageControl' in data) || isValidMonitoringStageControl(data.monitoringStageControl))
+        && (!('raportCriteria' in data) || isValidRaportCriteria(data.raportCriteria))
         && data.updatedBy is string
         && data.updatedBy.size() >= 1
         && data.updatedBy.size() <= 128
@@ -148,7 +172,7 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'activeYear', 'spreadsheetId', 'spreadsheetName', 'spreadsheetUrl',
           'driveFolderUrl', 'gasDeployUrl', 'academicYears', 'templates',
-          'monitoringStageControl', 'updatedBy', 'updatedAt'
+          'monitoringStageControl', 'raportCriteria', 'updatedBy', 'updatedAt'
         ]);
       allow delete: if isValidId(configId)
         && configId == 'workspace'

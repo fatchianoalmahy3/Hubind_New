@@ -220,5 +220,19 @@ export const DudiMetadata: ModuleMetadata<Dudi> = {
       ],
       validation: { required: true },
     },
+    {
+      key: 'metodeTtdDudi',
+      label: 'Metode TTD DUDI',
+      type: 'select',
+      isTableColumn: true,
+      isFormInput: true,
+      isFilterable: true,
+      defaultValue: 'QR Code Digital',
+      options: [
+        { label: 'QR Code Digital (Raport/Sertifikat)', value: 'QR Code Digital', badgeColor: 'bg-emerald-100 text-emerald-800' },
+        { label: 'Stempel Basah (Fisik)', value: 'Stempel Basah', badgeColor: 'bg-amber-100 text-amber-800' },
+      ],
+      helperText: 'Default QR Code Digital mengarah ke verifikasi Raport & Sertifikat; pilih Stempel Basah hanya jika DUDI mewajibkan stempel fisik.',
+    },
   ],
 };

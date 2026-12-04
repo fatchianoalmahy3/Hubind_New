@@ -408,5 +408,21 @@ export const MonitoringMetadata: ModuleMetadata<Monitoring> = {
         { label: 'Tervalidasi Hubin', value: 'Tervalidasi Hubin', badgeColor: 'bg-emerald-100 text-emerald-800' },
       ],
     },
+    {
+      key: 'verifikasiKakomli',
+      label: 'Log Verifikasi Kakomli',
+      type: 'text',
+      isTableColumn: true,
+      isFormInput: false,
+      disabled: true,
+    },
+    {
+      key: 'verifikasiHubin',
+      label: 'Log Verifikasi Hubin',
+      type: 'text',
+      isTableColumn: true,
+      isFormInput: false,
+      disabled: true,
+    },
   ],
 };

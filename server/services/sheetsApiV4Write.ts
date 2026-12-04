@@ -1,5 +1,6 @@
 import { type GasWriteAction, PortalConfigError } from '../types';
 import {
+  colIndexToLetter,
   getSpreadsheetMetadataViaApiV4,
   resolveActualTabName,
   resolveGoogleSheetsWriteAuth,
@@ -9,7 +10,9 @@ import {
   findRowIndexById,
   formatWriteCellValue,
   getNormalizedValue,
+  normalizeKey,
   parseRowHintFromId,
+  quoteA1Sheet,
 } from './sheets/sheetsWriteKeyMapping';
 import {
   type ValueRangeUpdate,
@@ -17,10 +20,11 @@ import {
   batchUpdateValueRanges,
   buildAppendRangesForMatrix,
   buildPartialRowUpdateRanges,
+  clearSheetRangeValues,
   deleteRowsViaBatchUpdate,
   getNextAppendRowNonFormula,
-  getNextRowInColA,
   getSheetWriteSchema,
+  invalidateSheetWriteSchemaCache,
   readSheetValuesMatrix,
   readSingleSheetRow,
   withSheetWriteLock,
@@ -182,8 +186,7 @@ async function executeDeleteAction(
 async function executeAppendAction(
   ctx: ActionWriteContext,
   action: 'CREATE' | 'IMPORT',
-  payload: any,
-  values: any[][]
+  payload: any
 ): Promise<SheetWriteReceipt | null> {
   const items: Record<string, any>[] =
     action === 'IMPORT' ? (Array.isArray(payload) ? payload : []) : [payload || {}];
@@ -202,16 +205,14 @@ async function executeAppendAction(
     })
   );
 
-  const nextAppendRow = getNextAppendRowNonFormula(values, ctx.isFormulaCol);
-  const nextRowColA = getNextRowInColA(values);
   const allColANonEmpty =
     !ctx.isFormulaCol[0] &&
     matrix.every((row) => String(row[0] ?? '').trim() !== '');
 
-  let finalStartRow = nextAppendRow;
+  let finalStartRow = 0;
   let usedAtomicAppend = false;
 
-  if (allColANonEmpty && nextRowColA === nextAppendRow) {
+  if (allColANonEmpty) {
     ctx.markMutated();
     const reserved = await atomicAppendColAReserveRows(
       ctx.spreadsheetId,
@@ -225,6 +226,17 @@ async function executeAppendAction(
     }
   }
 
+  if (!usedAtomicAppend) {
+    const values = await readSheetValuesMatrix(
+      ctx.spreadsheetId,
+      ctx.actualTab,
+      ctx.headers.length,
+      ctx.token
+    );
+    if (!values) return null;
+    finalStartRow = getNextAppendRowNonFormula(values, ctx.isFormulaCol);
+  }
+
   const ranges = buildAppendRangesForMatrix(
     ctx.actualTab,
     finalStartRow,
@@ -233,12 +245,35 @@ async function executeAppendAction(
     usedAtomicAppend ? 1 : 0
   );
   ctx.markMutated();
-  const writeRes = await batchUpdateValueRanges(ctx.spreadsheetId, ranges, ctx.token);
+
+  let writeRes: { ok: true } | { fallback: true };
+  try {
+    writeRes = await batchUpdateValueRanges(ctx.spreadsheetId, ranges, ctx.token);
+  } catch (err) {
+    if (usedAtomicAppend) {
+      const endRow = finalStartRow + matrix.length - 1;
+      await clearSheetRangeValues(
+        ctx.spreadsheetId,
+        ctx.actualTab,
+        `A${finalStartRow}:A${endRow}`,
+        ctx.token
+      ).catch(() => {});
+    }
+    throw err;
+  }
+
   if ('fallback' in writeRes) {
     if (usedAtomicAppend) {
+      const endRow = finalStartRow + matrix.length - 1;
+      await clearSheetRangeValues(
+        ctx.spreadsheetId,
+        ctx.actualTab,
+        `A${finalStartRow}:A${endRow}`,
+        ctx.token
+      ).catch(() => {});
       throw new PortalConfigError(
         'GAS_WRITE_FAILED',
-        `Gagal melengkapi seluruh kolom baris baru di [${ctx.sheetName}]. Silakan segarkan tabel untuk memeriksa baris #${finalStartRow} lalu ulangi.`,
+        `Gagal melengkapi seluruh kolom baris baru di [${ctx.sheetName}]. Silakan coba simpan ulang.`,
         502
       );
     }
@@ -417,31 +452,62 @@ export async function tryWriteSheetViaApiV4(
       );
       if (!schema) return null;
 
+      const headers = [...schema.headers];
+      const isFormulaCol = [...schema.isFormulaCol];
+
+      if (
+        (sheetName === 'Monitoring_5_Tahap' || sheetName.startsWith('Monitoring_')) &&
+        (action === 'CREATE' || action === 'IMPORT' || action === 'UPDATE' || action === 'BULK_UPDATE')
+      ) {
+        const existingNorms = new Set(headers.map((h) => normalizeKey(h)));
+        const optionalVerificationHeaders = ['Verifikasi_Kakomli', 'Verifikasi_Hubin'];
+        const missingHeaders = optionalVerificationHeaders.filter(
+          (h) => !existingNorms.has(normalizeKey(h))
+        );
+        if (missingHeaders.length > 0) {
+          const startColIdx = headers.length;
+          const endColIdx = startColIdx + missingHeaders.length - 1;
+          const headerRange = `${quoteA1Sheet(actualTab)}!${colIndexToLetter(startColIdx)}1:${colIndexToLetter(endColIdx)}1`;
+          const hdrRes = await batchUpdateValueRanges(
+            spreadsheetId,
+            [{ range: headerRange, values: [missingHeaders] }],
+            auth.token
+          );
+          if (!('fallback' in hdrRes)) {
+            missingHeaders.forEach((h) => {
+              headers.push(h);
+              isFormulaCol.push(false);
+            });
+            invalidateSheetWriteSchemaCache(spreadsheetId, actualTab);
+          }
+        }
+      }
+
       const ctx: ActionWriteContext = {
         spreadsheetId,
         actualTab,
         sheetName,
         token: auth.token,
-        headers: schema.headers,
-        isFormulaCol: schema.isFormulaCol,
+        headers,
+        isFormulaCol,
         sheetId: meta.sheetIds[actualTab],
         markMutated,
       };
 
       if (action === 'UPDATE') return executeUpdateAction(ctx, payload);
       if (action === 'DELETE') return executeDeleteAction(ctx, payload);
+      if (action === 'CREATE' || action === 'IMPORT') {
+        return executeAppendAction(ctx, action, payload);
+      }
 
       const values = await readSheetValuesMatrix(
         spreadsheetId,
         actualTab,
-        schema.headers.length,
+        headers.length,
         auth.token
       );
       if (!values) return null;
 
-      if (action === 'CREATE' || action === 'IMPORT') {
-        return executeAppendAction(ctx, action, payload, values);
-      }
       if (action === 'BULK_DELETE') {
         return executeBulkDeleteAction(ctx, payload, values);
       }
@@ -449,6 +515,9 @@ export async function tryWriteSheetViaApiV4(
     });
   } catch (err: any) {
     if (err instanceof PortalConfigError) {
+      if (err.code === 'SERVICE_BUSY') {
+        throw err;
+      }
       if (err.code === 'GAS_TIMEOUT' && !hasMutatedSheet) {
         console.warn('[Sheets API v4 Write] Pre-write timeout, fallback to GAS:', err.message);
         return null;

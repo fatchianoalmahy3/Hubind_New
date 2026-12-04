@@ -105,7 +105,9 @@ const KEY_ALIASES = {
   aktivitaskrt: ['aktivitaskrt'],
   kompetensididapat: ['kompetensididapat', 'kompetensisiswa'],
   kondisibengkel: ['kondisibengkel'],
-  ttdsiswa: ['ttdsiswa']
+  ttdsiswa: ['ttdsiswa'],
+  verifikasikakomli: ['verifikasikakomli'],
+  verifikasihubin: ['verifikasihubin']
 };
 
 const REQUIRED_SHEET_HEADERS = ${requiredHeadersLiteral};

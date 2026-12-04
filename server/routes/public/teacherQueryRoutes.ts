@@ -23,6 +23,11 @@ import {
   isEtagMatched,
   setPublicSwrCacheHeaders,
 } from '../../utils/httpHelpers';
+import {
+  checkDistributedRateLimit,
+  extractClientIp,
+  resetDistributedRateLimit,
+} from '../../utils/rateLimiter';
 
 function constantTimeMatch(a: string, b: string): boolean {
   const hashA = crypto.createHash('sha256').update(a, 'utf8').digest();
@@ -52,7 +57,7 @@ export function registerTeacherQueryRoutes(app: Express): void {
         mapped,
       });
       res.setHeader('ETag', etag);
-      setPublicSwrCacheHeaders(res, fresh, 15, 60);
+      setPublicSwrCacheHeaders(res, fresh, 15, 300, 30);
       if (!fresh && isEtagMatched(req, etag)) {
         return res.status(304).end();
       }
@@ -68,7 +73,7 @@ export function registerTeacherQueryRoutes(app: Express): void {
     try {
       const fresh = String(req.query.fresh || '') === '1';
       const config = await getFirestoreWorkspaceConfig(fresh);
-      res.setHeader('Cache-Control', 'no-store');
+      setPublicSwrCacheHeaders(res, fresh, 15, 60, 30);
       res.json({
         success: true,
         data: normalizeServerMonitoringStageControl(config.monitoringStageControl),
@@ -86,6 +91,17 @@ export function registerTeacherQueryRoutes(app: Express): void {
 
       if (!enteredPin) {
         return res.status(400).json({ success: false, message: 'Password Petugas wajib diisi.' });
+      }
+
+      const officerKey = String(petugas_id || nama_petugas || 'unknown').trim().toLowerCase();
+      const rateKey = `${extractClientIp(req)}::${officerKey}`;
+      const limitCheck = await checkDistributedRateLimit('petugas_pin', rateKey, 12, 10 * 60 * 1000);
+      if (!limitCheck.allowed) {
+        return res.status(429).json({
+          success: false,
+          code: 'RATE_LIMITED',
+          message: `Terlalu banyak percobaan password petugas. Coba lagi dalam ${limitCheck.retryAfterSec} detik.`,
+        });
       }
 
       const { rows } = await fetchLiveSheetViaGas('Master_Guru_Pendamping');
@@ -140,6 +156,8 @@ export function registerTeacherQueryRoutes(app: Express): void {
         });
       }
 
+      await resetDistributedRateLimit('petugas_pin', rateKey);
+
       const resolvedName = pickField(teacher, 'Nama_Lengkap', 'Nama_Guru', 'namaGuru', 'nama', 'Nama');
       return res.json({
         success: true,
@@ -181,10 +199,11 @@ export function registerTeacherQueryRoutes(app: Express): void {
         pengajuanRows: sheets['Data_Pengajuan_PKL'] || [],
       });
 
+      const fresh = String(req.query.fresh || '') === '1';
       const etag = computeWeakEtag({ k: 'petugas_dudi', petugasNama, petugasId, result });
       res.setHeader('ETag', etag);
-      setPublicSwrCacheHeaders(res, String(req.query.fresh || '') === '1', 15, 60);
-      if (isEtagMatched(req, etag)) {
+      setPublicSwrCacheHeaders(res, fresh, 15, 120, 30);
+      if (!fresh && isEtagMatched(req, etag)) {
         return res.status(304).end();
       }
 
@@ -267,9 +286,10 @@ export function registerTeacherQueryRoutes(app: Express): void {
         issuedStages,
         result,
       });
+      const fresh = String(req.query.fresh || '') === '1';
       res.setHeader('ETag', etag);
-      setPublicSwrCacheHeaders(res, String(req.query.fresh || '') === '1', 10, 45);
-      if (String(req.query.fresh || '') !== '1' && isEtagMatched(req, etag)) {
+      setPublicSwrCacheHeaders(res, fresh, 10, 90, 20);
+      if (!fresh && isEtagMatched(req, etag)) {
         return res.status(304).end();
       }
 

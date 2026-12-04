@@ -33,6 +33,16 @@ export async function fetchWithTimeout(
 
 const RETRYABLE_HTTP_STATUSES = new Set([429, 500, 502, 503, 504]);
 
+function parseRetryAfterMs(res: globalThis.Response, capMs = 3_000): number | null {
+  const raw = res.headers.get('retry-after');
+  if (!raw) return null;
+  const sec = Number(raw);
+  if (Number.isFinite(sec) && sec > 0) {
+    return Math.min(capMs, Math.round(sec * 1000));
+  }
+  return null;
+}
+
 export async function fetchWithRetry(
   url: string,
   init: RequestInit = {},
@@ -43,20 +53,34 @@ export async function fetchWithRetry(
     baseDelayMs?: number;
     maxDelayMs?: number;
     retryOnTimeout?: boolean;
+    totalBudgetMs?: number;
   } = {}
 ): Promise<globalThis.Response> {
+  const startedAt = Date.now();
   const timeoutMs = options.timeoutMs ?? GAS_FETCH_TIMEOUT_MS;
   const retries = Math.max(0, options.retries ?? 2);
   const baseDelayMs = options.baseDelayMs ?? 250;
-  const maxDelayMs = options.maxDelayMs ?? 1500;
+  const maxDelayMs = options.maxDelayMs ?? 2500;
   const retryOnTimeout = options.retryOnTimeout ?? false;
+  const totalBudgetMs = options.totalBudgetMs ?? 24_000;
   const initialTimeoutMs =
     options.initialTimeoutMs ??
     (retryOnTimeout && retries >= 1 && timeoutMs >= 12_000 ? 8_500 : timeoutMs);
 
   let lastError: any;
   for (let attempt = 0; attempt <= retries; attempt++) {
-    const attemptTimeout = attempt === 0 ? initialTimeoutMs : timeoutMs;
+    const remainingBudget = totalBudgetMs - (Date.now() - startedAt);
+    if (attempt > 0 && remainingBudget <= 1_500) {
+      if (lastError) throw lastError;
+      throw new PortalConfigError(
+        'GAS_TIMEOUT',
+        'Permintaan melebihi batas waktu pemrosesan server. Silakan coba lagi.',
+        504
+      );
+    }
+
+    const rawAttemptTimeout = attempt === 0 ? initialTimeoutMs : timeoutMs;
+    const attemptTimeout = Math.max(1_500, Math.min(rawAttemptTimeout, remainingBudget));
     const attemptInit: RequestInit =
       attempt > 0
         ? (() => {
@@ -68,11 +92,15 @@ export async function fetchWithRetry(
           })()
         : init;
 
+    let retryAfterMs: number | null = null;
+    let isRateLimited = false;
     try {
       const res = await fetchWithTimeout(url, attemptInit, attemptTimeout);
       if (!RETRYABLE_HTTP_STATUSES.has(res.status) || attempt === retries) {
         return res;
       }
+      isRateLimited = res.status === 429;
+      retryAfterMs = parseRetryAfterMs(res, 3_000);
       // Drain body before retrying to free socket
       await res.text().catch(() => '');
     } catch (err: any) {
@@ -83,9 +111,22 @@ export async function fetchWithRetry(
       }
     }
 
-    const expDelay = Math.min(maxDelayMs, baseDelayMs * Math.pow(2, attempt));
-    const jitter = Math.floor(Math.random() * Math.max(80, Math.round(expDelay * 0.5)));
-    await new Promise((resolve) => setTimeout(resolve, expDelay + jitter));
+    const effectiveBase = isRateLimited ? Math.max(baseDelayMs, 550) : baseDelayMs;
+    const expDelay = Math.min(maxDelayMs, effectiveBase * Math.pow(2, attempt));
+    const jitter = Math.floor(Math.random() * Math.max(120, Math.round(expDelay * 0.5)));
+    const waitMs = Math.min(
+      Math.max(0, totalBudgetMs - (Date.now() - startedAt) - 1_500),
+      retryAfterMs !== null ? Math.max(retryAfterMs, expDelay) + Math.floor(Math.random() * 250) : expDelay + jitter
+    );
+    if (waitMs <= 0) {
+      if (lastError) throw lastError;
+      throw new PortalConfigError(
+        'SERVICE_BUSY',
+        'Server sedang padat melayani permintaan. Silakan coba lagi beberapa detik.',
+        503
+      );
+    }
+    await new Promise((resolve) => setTimeout(resolve, waitMs));
   }
 
   throw lastError;
@@ -95,7 +136,8 @@ export function setPublicSwrCacheHeaders(
   res: Response,
   fresh: boolean,
   maxAgeSec = 15,
-  swrSec = 60
+  swrSec = 60,
+  sMaxAgeSec = Math.max(maxAgeSec, 30)
 ): void {
   if (fresh) {
     res.setHeader('Cache-Control', 'no-store');
@@ -103,8 +145,9 @@ export function setPublicSwrCacheHeaders(
   }
   res.setHeader(
     'Cache-Control',
-    `public, max-age=${maxAgeSec}, stale-while-revalidate=${swrSec}`
+    `public, max-age=${maxAgeSec}, s-maxage=${sMaxAgeSec}, stale-while-revalidate=${swrSec}`
   );
+  res.setHeader('Vary', 'Accept-Encoding');
 }
 
 export function sanitizeServerErrorMessage(rawMessage: unknown): string {
@@ -124,6 +167,9 @@ export function sanitizeServerErrorMessage(rawMessage: unknown): string {
 
 export function handlePortalError(res: Response, err: any) {
   if (err instanceof PortalConfigError) {
+    if (err.code === 'SERVICE_BUSY' || err.status === 429) {
+      res.setHeader('Retry-After', '3');
+    }
     return res.status(err.status).json({
       success: false,
       code: err.code,

@@ -20,6 +20,9 @@ import './index.css';
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
   registerSW({
     immediate: true,
+    onNeedRefresh() {
+      // Biarkan SW baru aktif pada navigasi/buka sesi berikutnya tanpa me-reload sesi aktif
+    },
     onRegisterError(err) {
       console.warn('[PWA] Service worker registration skipped:', err);
     },

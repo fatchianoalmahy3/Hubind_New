@@ -1,4 +1,4 @@
-import type { MonitoringStageControl } from '../src/core/types/schema';
+import type { MonitoringStageControl, RaportCriteriaConfig } from '../src/core/types/schema';
 
 export interface FirebaseAppletConfig {
   projectId: string;
@@ -16,6 +16,7 @@ export interface WorkspaceConfig {
   academicYears: any[];
   templates: any[];
   monitoringStageControl: MonitoringStageControl;
+  raportCriteria?: RaportCriteriaConfig;
 }
 
 export type GasWriteAction =

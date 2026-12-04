@@ -136,7 +136,7 @@ export const AcademicYearRolloverModal: React.FC<AcademicYearRolloverModalProps>
         });
 
         if (!res.success) {
-          setErrorMsg(res.error || 'Gagal membuat Spreadsheet tahun ajaran baru.');
+          setErrorMsg(res.error || 'Gagal membuat Database Cloud Server tahun ajaran baru.');
           return;
         }
         onSuccess?.();
@@ -144,7 +144,7 @@ export const AcademicYearRolloverModal: React.FC<AcademicYearRolloverModalProps>
       } else {
         const cleanId = parseSpreadsheetId(manualSpreadsheetInput);
         if (!cleanId) {
-          setErrorMsg('ID atau URL Spreadsheet baru wajib diisi pada mode manual.');
+          setErrorMsg('ID atau URL Database Cloud Server baru wajib diisi pada mode manual.');
           return;
         }
         const ok = await client.addNewAcademicYear(
@@ -186,7 +186,7 @@ export const AcademicYearRolloverModal: React.FC<AcademicYearRolloverModalProps>
                 Buka Tahun Ajaran Baru &amp; Roll-over Master
               </h3>
               <p className="text-[11px] text-slate-500 truncate">
-                Buat file Spreadsheet terpisah (~1.000 siswa/tahun) agar performa selalu ringan
+                Buat database Cloud Server terpisah (~1.000 siswa/tahun) agar performa selalu ringan
               </p>
             </div>
           </div>
@@ -265,7 +265,7 @@ export const AcademicYearRolloverModal: React.FC<AcademicYearRolloverModalProps>
             {mode === 'auto' && (
               <div>
                 <label className="block font-semibold text-slate-700 mb-1.5">
-                  Nama File Spreadsheet Baru
+                  Nama Database Cloud Server Baru
                 </label>
                 <input
                   type="text"
@@ -350,14 +350,14 @@ export const AcademicYearRolloverModal: React.FC<AcademicYearRolloverModalProps>
 
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">
-                  Target ID Spreadsheet Kosong (Opsional)
+                  Target ID Database Cloud Server Kosong (Opsional)
                 </label>
                 <input
                   type="text"
                   disabled={submitting}
                   value={targetSpreadsheetInput}
                   onChange={(e) => setTargetSpreadsheetInput(e.target.value)}
-                  placeholder="Kosongkan agar GAS membuat file Google Sheet baru otomatis di Drive"
+                  placeholder="Kosongkan agar Server membuat database tahun ajaran baru otomatis"
                   className="w-full h-9 px-3 bg-slate-50 border border-slate-200 rounded-lg font-mono text-[11px] text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:bg-white"
                 />
               </div>
@@ -387,7 +387,7 @@ export const AcademicYearRolloverModal: React.FC<AcademicYearRolloverModalProps>
                   disabled={submitting}
                   value={manualSpreadsheetInput}
                   onChange={(e) => setManualSpreadsheetInput(e.target.value)}
-                  placeholder="Tempelkan ID atau URL Google Spreadsheet yang sudah siap"
+                  placeholder="Tempelkan ID atau URL Database Cloud Server yang sudah siap"
                   className="w-full h-10 px-3 bg-white border border-slate-300 rounded-lg text-slate-800 font-mono text-xs focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"
                 />
               </div>
@@ -437,7 +437,7 @@ export const AcademicYearRolloverModal: React.FC<AcademicYearRolloverModalProps>
               ) : mode === 'auto' ? (
                 <>
                   <Sparkles className="w-3.5 h-3.5" />
-                  <span>Buat Spreadsheet &amp; Salin Master</span>
+                  <span>Buat Database Server &amp; Salin Master</span>
                 </>
               ) : (
                 <span>Daftarkan Tahun Ajaran</span>

@@ -42,10 +42,10 @@ export interface FieldConfig<T = any> {
   disabled?: boolean;
   autocomplete?: boolean;
   numericFormattedInput?: boolean;
-  visibleWhen?: { field: string; equals: any };
-  labelWhen?: { field: string; equals: any; label: string };
-  helperTextWhen?: { field: string; equals: any; helperText: string };
-  clearDependentsWhenNotEquals?: { equals: any; targetFields: string[] };
+  visibleWhen?: { field: string; equals?: any; in?: any[] };
+  labelWhen?: { field: string; equals?: any; in?: any[]; label: string };
+  helperTextWhen?: { field: string; equals?: any; in?: any[]; helperText: string };
+  clearDependentsWhenNotEquals?: { equals?: any; in?: any[]; targetFields: string[] };
   deriveCodeToField?: string;
   gradeScoreConfig?: {
     siblingKeys: string[];
@@ -150,4 +150,18 @@ export interface QueryResult<T> {
   total: number;
   page: number;
   pageSize: number;
+}
+
+export function matchesFieldCondition(
+  value: unknown,
+  cond?: { equals?: any; in?: any[] }
+): boolean {
+  if (!cond) return true;
+  if (Array.isArray(cond.in)) {
+    return cond.in.includes(value);
+  }
+  if (Array.isArray(cond.equals)) {
+    return cond.equals.includes(value);
+  }
+  return value === cond.equals;
 }

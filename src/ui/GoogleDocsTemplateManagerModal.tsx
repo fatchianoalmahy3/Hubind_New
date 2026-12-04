@@ -157,11 +157,11 @@ export const GoogleDocsTemplateManagerModal: React.FC<GoogleDocsTemplateManagerM
         {/* Apple-styled Modal Header */}
         <div className="px-6 py-5 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-blue-600 text-white flex items-center justify-center shadow-xs">
-              <FileText className="w-5 h-5" />
+            <div className="w-9 h-9 rounded-lg bg-[#0D2645] text-white flex items-center justify-center shrink-0">
+              <FileText className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-slate-900 tracking-tight">
+              <h2 className="text-base font-bold text-[#0D2645] tracking-tight">
                 Pengelola ID Template Google Docs
               </h2>
               <p className="text-xs text-slate-500">
@@ -210,18 +210,16 @@ export const GoogleDocsTemplateManagerModal: React.FC<GoogleDocsTemplateManagerM
                   <div className="flex items-start justify-between gap-2">
                     <div>
                       <div className="flex items-center gap-2 flex-wrap">
-                        <span className="w-5 h-5 rounded-md bg-blue-100 text-blue-800 text-[11px] font-bold flex items-center justify-center">
+                        <span className="w-5 h-5 rounded bg-slate-100 border border-slate-200 text-[#0D2645] text-[11px] font-bold flex items-center justify-center tabular-nums">
                           {idx + 1}
                         </span>
-                        <h4 className="text-xs font-bold text-slate-900">{tpl.title}</h4>
+                        <h4 className="text-xs font-bold text-[#0D2645]">{tpl.title}</h4>
                         <span
-                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                            isConfigured
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : 'bg-amber-100 text-amber-800'
+                          className={`text-[11px] font-semibold ${
+                            isConfigured ? 'text-emerald-700' : 'text-amber-700'
                           }`}
                         >
-                          {isConfigured ? 'Terpasang' : 'Belum Diatur'}
+                          · {isConfigured ? 'Terpasang' : 'Belum Diatur'}
                         </span>
                       </div>
                       <p className="text-[11px] text-slate-500 mt-0.5">{tpl.description}</p>
@@ -262,7 +260,7 @@ export const GoogleDocsTemplateManagerModal: React.FC<GoogleDocsTemplateManagerM
                   </div>
 
                   <div>
-                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                       Link URL Google Docs atau Dokumen ID:
                     </label>
                     <input

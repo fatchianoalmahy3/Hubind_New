@@ -244,7 +244,7 @@ export class DataAuditService {
           reason: hasNameDuplicates
             ? 'NIS tidak ditemukan di Master Siswa dan terdapat lebih dari 1 siswa bernama sama'
             : nisDigits
-              ? `NIS ${p.nis} tidak terdaftar di Master Siswa (kemungkinan sudah dihapus di Spreadsheet)`
+              ? `NIS ${p.nis} tidak terdaftar di Master Siswa (kemungkinan sudah dihapus di Cloud Server)`
               : 'NIS kosong & nama siswa tidak ditemukan di Master Siswa',
         });
       }

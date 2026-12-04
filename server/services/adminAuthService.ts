@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import type { Request } from 'express';
 import { pickField } from '../../src/core/utils/rowFieldHelpers';
-import { firebaseCfg, isServerSuperAdminEmail } from '../config/runtimeConfig';
+import { firebaseCfg, isServerlessRuntime, isServerSuperAdminEmail } from '../config/runtimeConfig';
 import {
   type AdminSessionPayload,
   type AuthenticatedAdmin,
@@ -24,7 +24,8 @@ const DEFAULT_ADMIN_SEED = [
   {
     id: 'AKN-SUPERADMIN',
     username: 'superadmin',
-    defaultPassword: 'SuperAdmin@2026',
+    passwordHash:
+      'scrypt$superadmin_scrypt_2026$22101a429cd212c10cfd958e3a20f001cc9a663d1ea15ed8113885f3123c65e5',
     role: 'SuperAdmin',
     namaLengkap: 'Super Admin Sistem',
     jabatan: ROLE_TITLE_MAP.SuperAdmin,
@@ -32,7 +33,8 @@ const DEFAULT_ADMIN_SEED = [
   {
     id: 'AKN-HUBIN',
     username: 'hubin',
-    defaultPassword: 'Hubin@2026',
+    passwordHash:
+      'scrypt$hubin_scrypt_2026$51554b6e27e32d0fbbd86ffaecf7480d771a054977776927949cfdbfe08f6d59',
     role: 'Hubin',
     namaLengkap: 'Admin Pokja Hubin',
     jabatan: ROLE_TITLE_MAP.Hubin,
@@ -40,7 +42,8 @@ const DEFAULT_ADMIN_SEED = [
   {
     id: 'AKN-KEPSEK',
     username: 'kepsek',
-    defaultPassword: 'Kepsek@2026',
+    passwordHash:
+      'scrypt$kepsek_scrypt_2026$9c000b011675a50af38950058b64d84e9689303d280d569b9f3c4639f57b7c3f',
     role: 'Kepsek',
     namaLengkap: 'Kepala Sekolah',
     jabatan: ROLE_TITLE_MAP.Kepsek,
@@ -48,7 +51,8 @@ const DEFAULT_ADMIN_SEED = [
   {
     id: 'AKN-WAKA',
     username: 'waka',
-    defaultPassword: 'Waka@2026',
+    passwordHash:
+      'scrypt$waka_scrypt_2026$b8dd167367c8dbfcb73a943b1ab0b19dd846e83f70d5551f30ce4800a1c0fa36',
     role: 'Waka',
     namaLengkap: 'Waka Bidang Hubin',
     jabatan: ROLE_TITLE_MAP.Waka,
@@ -56,7 +60,8 @@ const DEFAULT_ADMIN_SEED = [
   {
     id: 'AKN-POKJA',
     username: 'pokja',
-    defaultPassword: 'Pokja@2026',
+    passwordHash:
+      'scrypt$pokja_scrypt_2026$e60059b899a46fd71f325a078a5fd85896a20ffae7a60b1048742c16c123b1cf',
     role: 'Pokja',
     namaLengkap: 'Staf Pokja Hubin',
     jabatan: ROLE_TITLE_MAP.Pokja,
@@ -64,32 +69,78 @@ const DEFAULT_ADMIN_SEED = [
   {
     id: 'AKN-KAKOMLI',
     username: 'kakomli',
-    defaultPassword: 'Kakomli@2026',
+    passwordHash:
+      'scrypt$kakomli_scrypt_2026$98146e59cc0f786798f5c15bd4bfe6b331f67b7bf8c0512d59752119a1a92530',
     role: 'Kakomli',
     namaLengkap: 'Ketua Kompetensi Keahlian',
     jabatan: ROLE_TITLE_MAP.Kakomli,
   },
 ];
 
+export const ADMIN_SESSION_COOKIE_NAME = 'hubin_session';
+const SAFE_HTTP_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+const FIRESTORE_ALLOWED_ADMIN_ROLES = new Set(['Hubin', 'Kepsek', 'Waka', 'Pokja', 'Kakomli']);
+
+let cachedFallbackSecret: string | null = null;
+let warnedMissingSessionSecret = false;
+
 function getSessionSecret(): string {
-  return (
-    process.env.SESSION_SECRET ||
-    crypto
+  const configured = String(process.env.SESSION_SECRET || '').trim();
+  if (configured.length >= 16) {
+    return configured;
+  }
+  if (!cachedFallbackSecret) {
+    const seedParts = [
+      firebaseCfg.projectId,
+      firebaseCfg.apiKey,
+      process.env.GOOGLE_SERVICE_ACCOUNT_JSON,
+      process.env.GAS_SERVICE_ACCOUNT_EMAIL,
+      process.env.GAS_WEBAPP_URL,
+      process.env.ADMIN_SESSION_SALT,
+      'hubin-smk-pgri2-ponorogo-session-key-v1',
+    ]
+      .map((v) => String(v || '').trim())
+      .filter(Boolean);
+
+    if (!warnedMissingSessionSecret && (isServerlessRuntime || process.env.NODE_ENV === 'production')) {
+      warnedMissingSessionSecret = true;
+      console.warn(
+        '[Auth] SESSION_SECRET belum disetel atau < 16 karakter. Menggunakan kunci HMAC deterministik berbasis konfigurasi workspace.'
+      );
+    }
+
+    cachedFallbackSecret = crypto
       .createHash('sha256')
-      .update(`${firebaseCfg.projectId}:${firebaseCfg.apiKey}:hubin-sterida-session-v1`)
-      .digest('hex')
-  );
+      .update(seedParts.join('::'))
+      .digest('hex');
+  }
+  return cachedFallbackSecret;
 }
 
 export function hashPasswordServer(plainPassword: string, customSalt?: string): string {
-  const salt = customSalt || crypto.randomBytes(12).toString('hex');
-  const digest = crypto.createHash('sha256').update(`${salt}:${plainPassword}`).digest('hex');
-  return `sha256$${salt}$${digest}`;
+  const salt = customSalt || crypto.randomBytes(16).toString('hex');
+  const digest = crypto.scryptSync(plainPassword, salt, 32).toString('hex');
+  return `scrypt$${salt}$${digest}`;
 }
 
 export function verifyPasswordServer(plainPassword: string, storedHash: string): boolean {
   const trimmed = String(storedHash || '').trim();
-  if (!trimmed) return false;
+  if (!trimmed || !plainPassword) return false;
+
+  if (trimmed.startsWith('scrypt$')) {
+    const parts = trimmed.split('$');
+    if (parts.length !== 3) return false;
+    const [, salt, expectedHex] = parts;
+    if (!salt || !expectedHex) return false;
+    try {
+      const actualBuf = crypto.scryptSync(plainPassword, salt, 32);
+      const expectedBuf = Buffer.from(expectedHex, 'hex');
+      return actualBuf.length === expectedBuf.length && crypto.timingSafeEqual(actualBuf, expectedBuf);
+    } catch {
+      return false;
+    }
+  }
+
   if (trimmed.startsWith('sha256$')) {
     const parts = trimmed.split('$');
     if (parts.length !== 3) return false;
@@ -99,7 +150,8 @@ export function verifyPasswordServer(plainPassword: string, storedHash: string):
     const b = Buffer.from(expectedHex, 'utf8');
     return a.length === b.length && crypto.timingSafeEqual(a, b);
   }
-  return plainPassword === trimmed;
+
+  return false;
 }
 
 export function signAdminSessionToken(payload: Omit<AdminSessionPayload, 'exp'>): string {
@@ -142,12 +194,80 @@ export function verifyAdminSessionToken(token: string): AdminSessionPayload | nu
   }
 }
 
+export function buildAdminSessionCookieHeader(req: Request, token: string, maxAgeSeconds = 86400): string {
+  const forwardedProto = String(req.headers['x-forwarded-proto'] || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  const isHttps = Boolean(req.secure || forwardedProto === 'https');
+  const cookieAttrs = [
+    `${ADMIN_SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    'Path=/',
+    'HttpOnly',
+    `Max-Age=${Math.max(0, Math.floor(maxAgeSeconds))}`,
+    isHttps ? 'SameSite=None; Secure; Partitioned' : 'SameSite=Lax',
+  ];
+  return cookieAttrs.join('; ');
+}
+
+function extractCookieToken(req: Request): string | null {
+  const rawCookie = String(req.headers.cookie || '');
+  if (!rawCookie) return null;
+  const pairs = rawCookie.split(';');
+  for (const pair of pairs) {
+    const eqIdx = pair.indexOf('=');
+    if (eqIdx <= 0) continue;
+    const name = pair.slice(0, eqIdx).trim();
+    if (name === ADMIN_SESSION_COOKIE_NAME) {
+      const val = pair.slice(eqIdx + 1).trim();
+      try {
+        return decodeURIComponent(val);
+      } catch {
+        return val;
+      }
+    }
+  }
+  return null;
+}
+
+function assertCsrfForCookieMutation(req: Request): void {
+  if (SAFE_HTTP_METHODS.has(String(req.method || 'GET').toUpperCase())) {
+    return;
+  }
+  const requestedWith = String(req.headers['x-requested-with'] || '').trim().toLowerCase();
+  if (requestedWith === 'hubin-spa') {
+    return;
+  }
+
+  const hostHeader = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  const originHeader = String(req.headers.origin || req.headers.referer || '').trim();
+  if (hostHeader && originHeader) {
+    try {
+      const originHost = new URL(originHeader).host.toLowerCase();
+      if (originHost === hostHeader) {
+        return;
+      }
+    } catch {
+      // fall through
+    }
+  }
+
+  throw new PortalConfigError(
+    'CSRF_VALIDATION_FAILED',
+    'Permintaan perubahan data ditolak karena header keamanan asal tidak valid.',
+    403
+  );
+}
+
 export function buildDefaultAdminRecords(): ServerAdminAccountRecord[] {
   const nowIso = new Date().toISOString();
   return DEFAULT_ADMIN_SEED.map((d) => ({
     id: d.id,
     username: d.username,
-    passwordHash: hashPasswordServer(d.defaultPassword, `${d.username}_salt_2026`),
+    passwordHash: d.passwordHash,
     role: d.role,
     namaLengkap: d.namaLengkap,
     jabatan: d.jabatan,
@@ -215,8 +335,12 @@ function hashBearerToken(token: string): string {
 
 export async function requireAdminAuth(req: Request): Promise<AuthenticatedAdmin> {
   const authHeader = String(req.headers.authorization || '');
-  const match = authHeader.match(/^Bearer\s+(.+)$/i);
-  if (!match || !match[1]) {
+  const bearerMatch = authHeader.match(/^Bearer\s+(.+)$/i);
+  const bearerToken = bearerMatch?.[1]?.trim() || '';
+  const cookieToken = !bearerToken ? extractCookieToken(req) || '' : '';
+
+  const token = bearerToken || cookieToken;
+  if (!token) {
     throw new PortalConfigError(
       'UNAUTHORIZED',
       'Sesi login pengelola tidak ditemukan. Silakan masuk kembali.',
@@ -224,7 +348,10 @@ export async function requireAdminAuth(req: Request): Promise<AuthenticatedAdmin
     );
   }
 
-  const token = match[1].trim();
+  if (!bearerToken && cookieToken) {
+    assertCsrfForCookieMutation(req);
+  }
+
   const localSession = verifyAdminSessionToken(token);
   if (localSession) {
     return {
@@ -338,7 +465,15 @@ export async function requireAdminAuth(req: Request): Promise<AuthenticatedAdmin
         );
       }
 
-      resolvedAdmin = { id: uid, username: email, role: 'Hubin', name: fbUser?.displayName || email };
+      const adminDoc = await adminRes.json().catch(() => ({}));
+      const docRole = String(adminDoc?.fields?.role?.stringValue || '').trim();
+      const resolvedRole = FIRESTORE_ALLOWED_ADMIN_ROLES.has(docRole) ? docRole : 'Pokja';
+      const resolvedName =
+        String(adminDoc?.fields?.name?.stringValue || '').trim() ||
+        fbUser?.displayName ||
+        email;
+
+      resolvedAdmin = { id: uid, username: email, role: resolvedRole, name: resolvedName };
     }
 
     if (verifiedAdminTokenCache.size >= 200) {

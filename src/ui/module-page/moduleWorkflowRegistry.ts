@@ -114,6 +114,22 @@ export function getCustomRowActionsForModule(
       break;
 
     case 'perizinan':
+      if (isHubinOrPokja) {
+        actions.push({
+          name: 'send_wa_dudi',
+          label: 'Kirim WA & Surat',
+          icon: MessageCircle,
+          color: 'hover:text-emerald-700 hover:bg-emerald-50 text-emerald-600',
+        });
+      }
+      if (hasDocsCallback) {
+        actions.push({
+          name: 'print_docs',
+          label: 'Cetak Surat',
+          icon: Printer,
+          color: 'hover:text-amber-600 hover:bg-amber-50 text-amber-600',
+        });
+      }
       break;
 
     case 'siswa_pkl':
@@ -362,7 +378,11 @@ export async function buildPerizinanWaModalState(
     matchedPengajuan?.alamatDudi ||
     '-';
   const existingPdfUrl =
-    item.linkSuratPdf && item.linkSuratPdf !== '-' ? String(item.linkSuratPdf).trim() : '';
+    item.linkSuratPdf && item.linkSuratPdf !== '-'
+      ? String(item.linkSuratPdf).trim()
+      : item.linkBuktiBalasan && item.linkBuktiBalasan !== '-'
+      ? String(item.linkBuktiBalasan).trim()
+      : '';
   const dudiName = item.dudiTujuan || matchedDudi?.namaDudi || 'Mitra DUDI';
 
   const message = composePerizinanWaMessage({

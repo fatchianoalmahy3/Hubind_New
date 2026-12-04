@@ -5,7 +5,7 @@ import {
   type Jurusan,
   type MonitoringStageControl,
 } from '../types/schema';
-import { normalizeToIsoDate } from '../utils/dateHelpers';
+import { getTodayWibDateTime, normalizeToIsoDate } from '../utils/dateHelpers';
 import { matchJurusanItem } from '../utils/jurusanHelpers';
 
 export type MonitoringVerificationStatus =
@@ -13,6 +13,16 @@ export type MonitoringVerificationStatus =
   | 'Terlaksana'
   | 'Tervalidasi Kakomli'
   | 'Tervalidasi Hubin';
+
+export type VerificationStepState = 'BELUM' | 'DISETUJUI' | 'BYPASS';
+
+export interface VerificationStepRecord {
+  state: VerificationStepState;
+  statusLabel: string;
+  actor: string;
+  timestamp: string;
+  raw: string;
+}
 
 export interface ResolvedMonitoringStagePolicy {
   jurusanCode: string;
@@ -39,6 +49,109 @@ export function normalizeMonitoringVerificationStatus(
 
 export function isStageFullyVerified(statusRaw: unknown): boolean {
   return normalizeMonitoringVerificationStatus(statusRaw) === 'Tervalidasi Hubin';
+}
+
+export function formatVerificationStepValue(
+  state: 'DISETUJUI' | 'BYPASS',
+  actorName: string,
+  timestampWib?: string
+): string {
+  const label = state === 'BYPASS' ? 'Bypass SuperAdmin' : 'Disetujui';
+  const cleanActor = String(actorName || '').trim().replace(/\|/g, '/') || 'Pengelola';
+  const ts = String(timestampWib || getTodayWibDateTime().slice(0, 16)).trim();
+  return `${label} | ${cleanActor} | ${ts}`;
+}
+
+export function parseVerificationStepValue(rawInput: unknown): VerificationStepRecord | null {
+  const raw = String(rawInput ?? '').trim();
+  if (!raw) return null;
+
+  const parts = raw.split('|').map((p) => p.trim());
+  const headLow = (parts[0] || raw).toLowerCase();
+  const state: VerificationStepState = headLow.includes('bypass')
+    ? 'BYPASS'
+    : headLow.includes('belum')
+    ? 'BELUM'
+    : 'DISETUJUI';
+
+  if (parts.length >= 3) {
+    return {
+      state,
+      statusLabel: parts[0] || (state === 'BYPASS' ? 'Bypass SuperAdmin' : 'Disetujui'),
+      actor: parts[1] || '-',
+      timestamp: parts[2] || '',
+      raw,
+    };
+  }
+
+  if (parts.length === 2) {
+    return {
+      state,
+      statusLabel: parts[0] || 'Disetujui',
+      actor: parts[1] || '-',
+      timestamp: '',
+      raw,
+    };
+  }
+
+  return {
+    state,
+    statusLabel: state === 'BYPASS' ? 'Bypass SuperAdmin' : state === 'BELUM' ? 'Belum' : 'Disetujui',
+    actor: raw,
+    timestamp: '',
+    raw,
+  };
+}
+
+export function buildPerStepVerificationUpdate(options: {
+  nextStatus: MonitoringVerificationStatus;
+  actorName: string;
+  currentStatus?: unknown;
+  existingKakomli?: unknown;
+  existingHubin?: unknown;
+  isSuperAdminBypass?: boolean;
+}): {
+  statusTahap: MonitoringVerificationStatus;
+  verifikasiKakomli?: string;
+  verifikasiHubin?: string;
+} {
+  const {
+    nextStatus,
+    actorName,
+    currentStatus,
+    existingKakomli,
+    existingHubin,
+    isSuperAdminBypass = false,
+  } = options;
+  const nowWib = getTodayWibDateTime().slice(0, 16);
+  const prevKakomli = String(existingKakomli ?? '').trim();
+  const prevHubin = String(existingHubin ?? '').trim();
+  const normalizedCurr = normalizeMonitoringVerificationStatus(currentStatus);
+
+  if (nextStatus === 'Tervalidasi Kakomli') {
+    return {
+      statusTahap: 'Tervalidasi Kakomli',
+      verifikasiKakomli: formatVerificationStepValue('DISETUJUI', actorName, nowWib),
+      ...(prevHubin ? { verifikasiHubin: '' } : {}),
+    };
+  }
+
+  if (nextStatus === 'Tervalidasi Hubin') {
+    const resolvedKakomli = prevKakomli
+      ? prevKakomli
+      : isSuperAdminBypass || normalizedCurr === 'Terlaksana'
+      ? formatVerificationStepValue('BYPASS', actorName, nowWib)
+      : formatVerificationStepValue('DISETUJUI', 'Kakomli', nowWib);
+    return {
+      statusTahap: 'Tervalidasi Hubin',
+      verifikasiKakomli: resolvedKakomli,
+      verifikasiHubin: formatVerificationStepValue('DISETUJUI', actorName, nowWib),
+    };
+  }
+
+  return {
+    statusTahap: nextStatus,
+  };
 }
 
 export function extractStageNumber(tahapRaw: any): number {

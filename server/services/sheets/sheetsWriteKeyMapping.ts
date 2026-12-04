@@ -89,6 +89,8 @@ export const KEY_ALIASES: Record<string, string[]> = {
   kompetensididapat: ['kompetensididapat', 'kompetensisiswa'],
   kondisibengkel: ['kondisibengkel'],
   ttdsiswa: ['ttdsiswa'],
+  verifikasikakomli: ['verifikasikakomli'],
+  verifikasihubin: ['verifikasihubin'],
 };
 
 const PRIMARY_ID_NORM_KEYS = new Set([

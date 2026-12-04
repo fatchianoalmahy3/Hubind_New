@@ -17,25 +17,25 @@ export type AppButtonSize = 'md' | 'sm';
 
 const VARIANT_CLASSES: Record<AppButtonVariant, string> = {
   primary:
-    'bg-blue-600 hover:bg-blue-700 text-white border border-transparent shadow-2xs focus-visible:ring-blue-500/40',
+    'bg-[#1D4ED8] hover:bg-[#1E40AF] text-white border border-transparent focus-visible:ring-[#1D4ED8]/40',
   secondary:
-    'bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 focus-visible:ring-blue-500/40',
+    'bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 focus-visible:ring-[#1D4ED8]/40',
   success:
-    'bg-emerald-600 hover:bg-emerald-700 text-white border border-transparent focus-visible:ring-emerald-500/40',
+    'bg-emerald-700 hover:bg-emerald-800 text-white border border-transparent focus-visible:ring-emerald-600/40',
   indigo:
-    'bg-indigo-600 hover:bg-indigo-700 text-white border border-transparent focus-visible:ring-indigo-500/40',
+    'bg-[#0D2645] hover:bg-[#13355F] text-white border border-transparent focus-visible:ring-[#0D2645]/40',
   danger:
-    'bg-rose-600 hover:bg-rose-700 text-white border border-transparent focus-visible:ring-rose-500/40',
+    'bg-rose-700 hover:bg-rose-800 text-white border border-transparent focus-visible:ring-rose-600/40',
   dark:
-    'bg-slate-900 hover:bg-slate-800 text-white border border-transparent focus-visible:ring-slate-900/40',
+    'bg-[#0D2645] hover:bg-[#13355F] text-white border border-transparent focus-visible:ring-[#0D2645]/40',
   blueSoft:
-    'bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 focus-visible:ring-blue-500/40',
+    'bg-blue-50/80 hover:bg-blue-100/80 text-[#1D4ED8] border border-blue-200 focus-visible:ring-[#1D4ED8]/40',
   emeraldSoft:
-    'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 focus-visible:ring-emerald-500/40',
+    'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 focus-visible:ring-emerald-600/40',
   amberSoft:
-    'bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 focus-visible:ring-amber-500/40',
+    'bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 focus-visible:ring-amber-600/40',
   roseSoft:
-    'bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 focus-visible:ring-rose-500/40',
+    'bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 focus-visible:ring-rose-600/40',
 };
 
 export function getAppButtonClass({
@@ -68,12 +68,12 @@ export function getAppButtonClass({
 
   const variantCls = active
     ? variant === 'secondary'
-      ? 'bg-slate-100 border border-slate-300 text-slate-900 focus-visible:ring-blue-500/40'
-      : 'bg-blue-50 border border-blue-300 text-blue-700 focus-visible:ring-blue-500/40'
+      ? 'bg-slate-100 border border-slate-300 text-[#0D2645] focus-visible:ring-[#1D4ED8]/40'
+      : 'bg-blue-50/80 border border-[#1D4ED8]/40 text-[#1D4ED8] focus-visible:ring-[#1D4ED8]/40'
     : VARIANT_CLASSES[variant];
 
   return [
-    'relative text-xs font-semibold rounded-lg transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2',
+    'relative text-xs font-semibold rounded-lg transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer tabular-nums disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2',
     heightCls,
     paddingCls,
     variantCls,
@@ -161,7 +161,7 @@ export const AppButton: React.FC<AppButtonProps> = ({
         <span
           className={
             iconOnlyOnMobile
-              ? 'sm:ml-0.5 max-sm:absolute max-sm:-top-1.5 max-sm:-right-1.5 px-1.5 py-0.5 rounded-full sm:rounded bg-blue-600 text-white text-[10px] sm:text-[11px] font-bold leading-none tabular-nums'
+              ? 'sm:ml-0.5 max-sm:absolute max-sm:-top-1.5 max-sm:-right-1.5 px-1.5 py-0.5 rounded bg-[#1D4ED8] text-white text-[10px] sm:text-[11px] font-bold leading-none tabular-nums'
               : 'ml-0.5 px-1.5 py-0.5 rounded bg-black/10 text-[11px] font-bold leading-none tabular-nums'
           }
         >

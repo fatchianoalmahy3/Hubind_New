@@ -62,6 +62,7 @@ interface DynamicFilterModalProps<T = any> {
   isOpen: boolean;
   onClose: () => void;
   fields: FieldConfig<T>[];
+  data?: T[];
   currentFilter: FilterState;
   onApplyFilter: (newFilter: FilterState) => void;
   onResetFilter: () => void;
@@ -71,6 +72,7 @@ export function DynamicFilterModal<T = any>({
   isOpen,
   onClose,
   fields,
+  data = [],
   currentFilter,
   onApplyFilter,
   onResetFilter,
@@ -104,7 +106,7 @@ export function DynamicFilterModal<T = any>({
         const opts = spec.mapOptions(Array.isArray(res.data) ? res.data : []);
         setRelationOptionsMap((prev) => ({ ...prev, [source]: opts }));
       } catch {
-        // Fallback silently to static metadata options if lookup fails
+        // Fallback silently to static metadata or distinct data options
       }
     });
 
@@ -113,6 +115,27 @@ export function DynamicFilterModal<T = any>({
       cancelled = true;
     };
   }, [isOpen]);
+
+  const distinctOptionsByKey = React.useMemo(() => {
+    const out: Record<string, Array<{ label: string; value: string }>> = {};
+    if (!isOpen || !Array.isArray(data) || data.length === 0) return out;
+    for (const field of filterableFields) {
+      const key = String(field.key);
+      const map = new Map<string, { label: string; value: string }>();
+      for (const row of data) {
+        const raw = String((row as any)?.[key] ?? '').trim();
+        if (!raw || raw === '-') continue;
+        const lower = raw.toLowerCase();
+        if (!map.has(lower)) {
+          map.set(lower, { label: raw, value: raw });
+        }
+      }
+      out[key] = Array.from(map.values()).sort((a, b) =>
+        a.label.localeCompare(b.label, undefined, { numeric: true })
+      );
+    }
+    return out;
+  }, [isOpen, data, filterableFields]);
 
   if (!isOpen) return null;
 
@@ -141,6 +164,11 @@ export function DynamicFilterModal<T = any>({
     onClose();
   };
 
+  const stagedCount = Object.keys(localFilter).filter((k) => {
+    const v = localFilter[k];
+    return v !== '' && v !== null && v !== undefined && v !== 'ALL';
+  }).length;
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/50 backdrop-blur-[2px]"
@@ -157,8 +185,10 @@ export function DynamicFilterModal<T = any>({
               <Filter className="w-4 h-4" />
             </div>
             <div className="min-w-0">
-              <h3 className="text-sm font-bold text-slate-900">Filter Data</h3>
-              <p className="text-xs text-slate-500">Saring data secara presisi berdasarkan atribut</p>
+              <h3 className="text-sm font-bold text-slate-900">
+                Filter Data{stagedCount > 0 ? ` (${stagedCount} aktif)` : ''}
+              </h3>
+              <p className="text-xs text-slate-500">Semua penyaringan data dipusatkan di panel ini</p>
             </div>
           </div>
           <button
@@ -172,50 +202,59 @@ export function DynamicFilterModal<T = any>({
         </div>
 
         {/* Filter inputs */}
-        <div className="p-6 space-y-4 overflow-y-auto flex-1">
+        <div className="p-6 overflow-y-auto flex-1">
           {filterableFields.length === 0 ? (
             <div className="text-center py-6 text-slate-500 text-xs">
               Tidak ada kolom yang dapat difilter pada modul ini.
             </div>
           ) : (
-            filterableFields.map((field) => {
-              const key = String(field.key);
-              const rawVal = localFilter[key];
-              const val = Array.isArray(rawVal) ? '' : (rawVal ?? '');
-              const dynamicRelOpts = field.relationSource ? relationOptionsMap[field.relationSource] : undefined;
-              const resolvedOptions =
-                dynamicRelOpts && dynamicRelOpts.length > 0 ? dynamicRelOpts : field.options;
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              {filterableFields.map((field) => {
+                const key = String(field.key);
+                const rawVal = localFilter[key];
+                const val = Array.isArray(rawVal) ? '' : (rawVal ?? '');
+                const dynamicRelOpts = field.relationSource ? relationOptionsMap[field.relationSource] : undefined;
+                const dataDistinctOpts = distinctOptionsByKey[key];
+                const resolvedOptions =
+                  dynamicRelOpts && dynamicRelOpts.length > 0
+                    ? dynamicRelOpts
+                    : field.options && field.options.length > 0
+                    ? field.options
+                    : dataDistinctOpts && dataDistinctOpts.length > 0
+                    ? dataDistinctOpts
+                    : undefined;
 
-              return (
-                <div key={key}>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                    {field.label}
-                  </label>
-                  {resolvedOptions && resolvedOptions.length > 0 ? (
-                    <select
-                      value={val}
-                      onChange={(e) => handleChange(key, e.target.value)}
-                      className="w-full h-10 px-3 bg-white border border-slate-300 rounded-lg text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"
-                    >
-                      <option value="">Semua ({field.label})</option>
-                      {resolvedOptions.map((opt) => (
-                        <option key={String(opt.value)} value={opt.value}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <input
-                      type="text"
-                      value={val}
-                      onChange={(e) => handleChange(key, e.target.value)}
-                      placeholder={`Filter berdasarkan ${field.label}...`}
-                      className="w-full h-10 px-3 bg-white border border-slate-300 rounded-lg text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"
-                    />
-                  )}
-                </div>
-              );
-            })
+                return (
+                  <div key={key} className={filterableFields.length <= 2 ? 'sm:col-span-2' : ''}>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                      {field.label}
+                    </label>
+                    {resolvedOptions && resolvedOptions.length > 0 ? (
+                      <select
+                        value={val}
+                        onChange={(e) => handleChange(key, e.target.value)}
+                        className="w-full h-10 px-3 bg-white border border-slate-300 rounded-lg text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"
+                      >
+                        <option value="">Semua {field.label}</option>
+                        {resolvedOptions.map((opt) => (
+                          <option key={String(opt.value)} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input
+                        type="text"
+                        value={val}
+                        onChange={(e) => handleChange(key, e.target.value)}
+                        placeholder={`Filter berdasarkan ${field.label}...`}
+                        className="w-full h-10 px-3 bg-white border border-slate-300 rounded-lg text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"
+                      />
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           )}
         </div>
 

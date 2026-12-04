@@ -30,6 +30,8 @@ export abstract class BaseRepository<T extends { id: string }> {
   private revalidatingPromise: Promise<void> | null = null;
   private dataUpdateListeners = new Set<(meta?: { revalidatingOnly?: boolean }) => void>();
   private searchIndexCache = new WeakMap<object, { text: string; nisDigits: string }>();
+  private dataVersion: number = 0;
+  private needsReenrich: boolean = false;
   private static readonly REVALIDATE_TTL_MS = 30_000;
   private static repoInstances = new Set<BaseRepository<any>>();
 
@@ -73,11 +75,18 @@ export abstract class BaseRepository<T extends { id: string }> {
           if (this.lastLocalMutationAt > 0 && snapshotTs < this.lastLocalMutationAt) {
             return;
           }
-          this.memoryData = this.enrichLoadedRows(snapshot.data as T[]);
+          if (this.dataUpdateListeners.size > 0) {
+            this.memoryData = this.enrichLoadedRows(snapshot.data as T[]);
+            this.needsReenrich = false;
+          } else {
+            this.memoryData = snapshot.data as T[];
+            this.needsReenrich = this.memoryData.length > 0;
+          }
           this.loadedSpreadsheetId = activeId;
           this.lastFetchedAt = snapshotTs || Date.now();
           this.isInitialized = true;
           this.lastError = null;
+          this.dataVersion++;
           this.notifyDataUpdated();
           return;
         }
@@ -98,8 +107,14 @@ export abstract class BaseRepository<T extends { id: string }> {
         ].includes(t)
       );
       if (hasMasterUpdate && this.isInitialized && this.memoryData.length > 0) {
-        this.memoryData = this.enrichLoadedRows(this.memoryData);
-        this.notifyDataUpdated({ revalidatingOnly: true });
+        if (this.dataUpdateListeners.size > 0) {
+          this.memoryData = this.enrichLoadedRows(this.memoryData);
+          this.needsReenrich = false;
+          this.dataVersion++;
+          this.notifyDataUpdated({ revalidatingOnly: true });
+        } else {
+          this.needsReenrich = true;
+        }
       }
     });
 
@@ -114,8 +129,14 @@ export abstract class BaseRepository<T extends { id: string }> {
       if (matchesThis) {
         this.lastFetchedAt = 0;
         if (this.memoryData.length > 0) {
-          this.memoryData = this.enrichLoadedRows(this.memoryData);
-          this.notifyDataUpdated({ revalidatingOnly: true });
+          if (this.dataUpdateListeners.size > 0) {
+            this.memoryData = this.enrichLoadedRows(this.memoryData);
+            this.needsReenrich = false;
+            this.dataVersion++;
+            this.notifyDataUpdated({ revalidatingOnly: true });
+          } else {
+            this.needsReenrich = true;
+          }
         } else {
           this.isInitialized = false;
         }
@@ -144,12 +165,19 @@ export abstract class BaseRepository<T extends { id: string }> {
     for (const sibling of BaseRepository.repoInstances) {
       if (sibling === this) continue;
       if (sibling.tableName !== this.tableName) continue;
-      sibling.memoryData = sibling.enrichLoadedRows(this.memoryData as any[]);
+      if (sibling.dataUpdateListeners.size > 0) {
+        sibling.memoryData = sibling.enrichLoadedRows(this.memoryData as any[]);
+        sibling.needsReenrich = false;
+      } else {
+        sibling.memoryData = [...this.memoryData];
+        sibling.needsReenrich = sibling.memoryData.length > 0;
+      }
       sibling.loadedSpreadsheetId = this.loadedSpreadsheetId;
       sibling.lastFetchedAt = this.lastFetchedAt;
       sibling.lastLocalMutationAt = this.lastLocalMutationAt;
       sibling.isInitialized = this.isInitialized;
       sibling.lastError = null;
+      sibling.dataVersion++;
       sibling.notifyDataUpdated(meta);
     }
   }
@@ -168,8 +196,14 @@ export abstract class BaseRepository<T extends { id: string }> {
 
       dep.lastFetchedAt = 0;
       if (dep.isInitialized && dep.memoryData.length > 0) {
-        dep.memoryData = dep.enrichLoadedRows(dep.memoryData);
-        dep.notifyDataUpdated({ revalidatingOnly: true });
+        if (dep.dataUpdateListeners.size > 0) {
+          dep.memoryData = dep.enrichLoadedRows(dep.memoryData);
+          dep.needsReenrich = false;
+          dep.dataVersion++;
+          dep.notifyDataUpdated({ revalidatingOnly: true });
+        } else {
+          dep.needsReenrich = true;
+        }
       }
     }
   }
@@ -224,20 +258,37 @@ export abstract class BaseRepository<T extends { id: string }> {
     return this.lastError;
   }
 
+  public getDataVersion(): number {
+    return this.dataVersion;
+  }
+
+  private flushPendingReenrich(): void {
+    if (this.needsReenrich && this.memoryData.length > 0) {
+      this.memoryData = this.enrichLoadedRows(this.memoryData);
+      this.needsReenrich = false;
+      this.dataVersion++;
+    } else {
+      this.needsReenrich = false;
+    }
+  }
+
   public tryHydrateSync(): boolean {
     const client = GoogleSheetClient.getInstance();
     const activeId = client.getSpreadsheetId();
     if (!activeId) return false;
     if (this.isInitialized && activeId === this.loadedSpreadsheetId && this.memoryData.length > 0) {
+      this.flushPendingReenrich();
       return true;
     }
     const snapshot = client.getCachedSnapshotSync(this.tableName);
     if (snapshot && Array.isArray(snapshot.data)) {
       this.memoryData = this.enrichLoadedRows(snapshot.data as T[]);
+      this.needsReenrich = false;
       this.loadedSpreadsheetId = activeId;
       this.lastFetchedAt = snapshot.updatedAt || 0;
       this.isInitialized = true;
       this.lastError = null;
+      this.dataVersion++;
       return true;
     }
     return false;
@@ -254,6 +305,8 @@ export abstract class BaseRepository<T extends { id: string }> {
     const activeId = client.getSpreadsheetId();
     if (activeId && (!this.isInitialized || activeId !== this.loadedSpreadsheetId || this.memoryData.length === 0)) {
       this.tryHydrateSync();
+    } else if (this.needsReenrich) {
+      this.flushPendingReenrich();
     }
 
     const isSameSheet = activeId !== '' && activeId === this.loadedSpreadsheetId;
@@ -315,6 +368,8 @@ export abstract class BaseRepository<T extends { id: string }> {
           this.lastError = null;
           if (!res.notModified) {
             this.memoryData = this.enrichLoadedRows(res.data as T[]);
+            this.needsReenrich = false;
+            this.dataVersion++;
             hasNewData = true;
           }
         }
@@ -352,19 +407,25 @@ export abstract class BaseRepository<T extends { id: string }> {
         this.memoryData = Array.isArray(res.data)
           ? this.enrichLoadedRows(res.data as T[])
           : [];
+        this.needsReenrich = false;
         this.loadedSpreadsheetId = activeId;
         this.lastFetchedAt = Date.now();
+        this.dataVersion++;
       } else {
         this.memoryData = [];
+        this.needsReenrich = false;
         this.loadedSpreadsheetId = '';
         this.lastFetchedAt = 0;
         this.lastError = res.error || 'Belum terhubung ke Cloud Server.';
+        this.dataVersion++;
       }
     } catch (err: any) {
       this.memoryData = [];
+      this.needsReenrich = false;
       this.loadedSpreadsheetId = '';
       this.lastFetchedAt = 0;
       this.lastError = err?.message || 'Gagal memuat data dari Cloud Server.';
+      this.dataVersion++;
     } finally {
       this.isInitialized = true;
       this.initPromise = null;
@@ -489,13 +550,47 @@ export abstract class BaseRepository<T extends { id: string }> {
     return { ...prepared };
   }
 
+  private resolveMatchingRowIndex(id: string): number {
+    const cleanTarget = String(id ?? '').trim();
+    if (!cleanTarget) return -1;
+    const directIdx = this.memoryData.findIndex(
+      (row) => String(row.id ?? '').trim() === cleanTarget
+    );
+    if (directIdx !== -1) return directIdx;
+
+    const targetStripped = GoogleDriveSheetService.stripSyntheticRowSuffix(cleanTarget).cleanId;
+    return this.memoryData.findIndex((row) => {
+      const rAny = row as Record<string, any>;
+      const candidates = [
+        row.id,
+        rAny.ID_Monitoring,
+        rAny.idMonitoring,
+        rAny.ID_Penempatan,
+        rAny.idPenempatan,
+        rAny.No_Pengajuan,
+        rAny.noPengajuan,
+        rAny.ID_Perizinan,
+        rAny.noPerizinan,
+      ];
+      return candidates.some((c) => {
+        const s = String(c ?? '').trim();
+        if (!s) return false;
+        if (s === cleanTarget) return true;
+        return Boolean(
+          targetStripped &&
+            GoogleDriveSheetService.stripSyntheticRowSuffix(s).cleanId === targetStripped
+        );
+      });
+    });
+  }
+
   public async update(
     id: string,
     updates: Partial<T>,
     options?: MutationOptions
   ): Promise<T | null> {
     await this.ensureInitialized();
-    const index = this.memoryData.findIndex((row) => row.id === id);
+    const index = this.resolveMatchingRowIndex(id);
     if (index === -1) return null;
 
     const normalizer = GoogleDriveSheetService.getInstance();
@@ -673,15 +768,41 @@ export abstract class BaseRepository<T extends { id: string }> {
   ): Promise<number> {
     await this.ensureInitialized();
     const patchMap = new Map<string, Partial<T>>();
+    const strippedPatchMap = new Map<string, Partial<T>>();
     for (const p of patches) {
-      if (p?.id) patchMap.set(p.id, p.updates || {});
+      const cleanId = String(p?.id ?? '').trim();
+      if (!cleanId) continue;
+      const upd = p.updates || {};
+      patchMap.set(cleanId, upd);
+      const stripped = GoogleDriveSheetService.stripSyntheticRowSuffix(cleanId).cleanId;
+      if (stripped && !strippedPatchMap.has(stripped)) {
+        strippedPatchMap.set(stripped, upd);
+      }
     }
     if (patchMap.size === 0) return 0;
 
     const normalizer = GoogleDriveSheetService.getInstance();
     const updatedRows: T[] = [];
     const nextMemory = this.memoryData.map((row) => {
-      const updates = patchMap.get(row.id);
+      const rAny = row as Record<string, any>;
+      const candidateIds = [
+        row.id,
+        rAny.ID_Monitoring,
+        rAny.idMonitoring,
+        rAny.ID_Penempatan,
+        rAny.idPenempatan,
+      ];
+      let updates: Partial<T> | undefined = patchMap.get(String(row.id ?? '').trim());
+      if (!updates) {
+        for (const cid of candidateIds) {
+          const s = String(cid ?? '').trim();
+          if (!s) continue;
+          updates =
+            patchMap.get(s) ||
+            strippedPatchMap.get(GoogleDriveSheetService.stripSyntheticRowSuffix(s).cleanId);
+          if (updates) break;
+        }
+      }
       if (updates) {
         const updated = this.enrichOptimisticRecord(
           normalizer.applyUpdatesAndPrepareRecord(
@@ -844,6 +965,9 @@ export abstract class BaseRepository<T extends { id: string }> {
     pageSize: number = 10,
     search: string = ''
   ): QueryResult<T> {
+    if (this.needsReenrich) {
+      this.flushPendingReenrich();
+    }
     let result = [...this.memoryData];
 
     if (search.trim()) {

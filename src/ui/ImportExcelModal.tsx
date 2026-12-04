@@ -10,15 +10,16 @@ import {
   Loader2,
   Layers,
 } from 'lucide-react';
-import type * as XLSXTypes from 'xlsx';
 import { formatIndonesianDate, normalizeToIsoDate } from '../core/utils/dateHelpers';
 import { formatNisVisual, stripNisSymbols } from '../core/utils/nisHelpers';
 import { formatPhoneDisplay, isPhoneFieldKey } from '../core/utils/autoIdHelpers';
 import { isFormulaManagedColumn } from '../core/types/sheetBlueprint';
 import { MODULE_MAP } from '../core/moduleRegistry';
 import {
+  ParsedWorkbookData,
+  exportModuleTemplateXlsx,
   generateAndDownloadHubinXlsx,
-  shouldForceTextCell,
+  readUploadedWorkbookSheets,
 } from '../core/utils/xlsxGenerator';
 import { CrudLoadingOverlay, TopProgressBar } from './CrudProgressFeedback';
 
@@ -221,15 +222,10 @@ interface ParsedSheetResult {
 }
 
 function parseWorksheetForModule<T extends Record<string, any>>(
-  XLSX: typeof XLSXTypes,
-  worksheet: XLSXTypes.WorkSheet,
+  rawJson: Array<Record<string, any>>,
   fields: FieldConfig<T>[],
   moduleId?: string
 ): ParsedSheetResult {
-  const rawJson = XLSX.utils.sheet_to_json<Record<string, any>>(worksheet, {
-    defval: '',
-    raw: false,
-  });
 
   const importableCols = fields.filter((f) => {
     const keyNorm = normalizeCol(String(f.key));
@@ -389,7 +385,7 @@ export function ImportExcelModal<T extends Record<string, any>>({
   onBatchImportWorkbook,
 }: ImportExcelModalProps<T>) {
   const [file, setFile] = useState<File | null>(null);
-  const [workbook, setWorkbook] = useState<XLSXTypes.WorkBook | null>(null);
+  const [workbook, setWorkbook] = useState<ParsedWorkbookData | null>(null);
   const [availableSheets, setAvailableSheets] = useState<string[]>([]);
   const [selectedSheet, setSelectedSheet] = useState<string>('');
   const [parsedRows, setParsedRows] = useState<any[]>([]);
@@ -457,8 +453,8 @@ export function ImportExcelModal<T extends Record<string, any>>({
 
   const downloadSingleTemplate = async () => {
     try {
-      const XLSX = await import('xlsx');
       const headers = templateColumns.map((c) => c.label);
+      const keys = templateColumns.map((c) => String(c.key));
       const sampleRow = templateColumns.map((c) => {
         const k = String(c.key).toLowerCase();
         if (k === 'nis') return '23241001001';
@@ -470,28 +466,13 @@ export function ImportExcelModal<T extends Record<string, any>>({
         return c.placeholder || `Contoh ${c.label}`;
       });
 
-      const ws = XLSX.utils.aoa_to_sheet([headers, sampleRow]);
-      const rangeRef = ws['!ref'];
-      if (rangeRef) {
-        const range = XLSX.utils.decode_range(rangeRef);
-        for (let c = 0; c < templateColumns.length; c++) {
-          const key = String(templateColumns[c].key);
-          if (!shouldForceTextCell(key)) continue;
-          const addr = XLSX.utils.encode_cell({ r: 1, c });
-          if (ws[addr]) {
-            ws[addr].t = 's';
-            ws[addr].v = String(ws[addr].v ?? '');
-            ws[addr].z = '@';
-          }
-        }
-        ws['!cols'] = templateColumns.map((c) => ({
-          wch: Math.max(18, c.label.length + 4),
-        }));
-      }
-      const wb = XLSX.utils.book_new();
-      const safeSheetName = moduleTitle.replace(/[\\/?*[\]:]/g, '').slice(0, 31) || 'Template';
-      XLSX.utils.book_append_sheet(wb, ws, safeSheetName);
-      XLSX.writeFile(wb, `Template_Import_${moduleTitle.replace(/\s+/g, '_')}.xlsx`);
+      await exportModuleTemplateXlsx({
+        headers,
+        sampleRow,
+        keys,
+        sheetName: moduleTitle,
+        fileName: `Template_Import_${moduleTitle.replace(/\s+/g, '_')}.xlsx`,
+      });
     } catch (err: any) {
       setErrorMsg('Gagal membuat template Excel: ' + (err?.message || 'Error'));
     }
@@ -508,12 +489,11 @@ export function ImportExcelModal<T extends Record<string, any>>({
     }
   };
 
-  const parseSheetData = async (wb: XLSXTypes.WorkBook, sheetName: string) => {
+  const parseSheetData = async (wb: ParsedWorkbookData, sheetName: string) => {
     try {
-      const worksheet = wb.Sheets[sheetName];
-      if (!worksheet) return;
-      const XLSX = await import('xlsx');
-      const result = parseWorksheetForModule(XLSX, worksheet, fields, moduleId);
+      const sheetRows = wb.sheets[sheetName];
+      if (!sheetRows) return;
+      const result = parseWorksheetForModule(sheetRows, fields, moduleId);
 
       setMatchedColumnCount(result.matchedCount);
       setSkippedBlankCount(result.blankCount);
@@ -537,21 +517,20 @@ export function ImportExcelModal<T extends Record<string, any>>({
   };
 
   const scanBatchWorkbookSheets = (
-    XLSX: typeof XLSXTypes,
-    wb: XLSXTypes.WorkBook
+    wb: ParsedWorkbookData
   ): BatchWorkbookSheetPayload[] => {
-    if (!onBatchImportWorkbook || wb.SheetNames.length <= 1) return [];
+    if (!onBatchImportWorkbook || wb.sheetNames.length <= 1) return [];
     const foundByModule = new Map<string, BatchWorkbookSheetPayload>();
 
-    for (const sName of wb.SheetNames) {
+    for (const sName of wb.sheetNames) {
       const detectedModId = resolveModuleIdForExcelSheet(sName);
       if (!detectedModId) continue;
       const entry = MODULE_MAP[detectedModId];
       if (!entry) continue;
-      const ws = wb.Sheets[sName];
-      if (!ws) continue;
+      const sheetRows = wb.sheets[sName];
+      if (!sheetRows) continue;
 
-      const parsed = parseWorksheetForModule(XLSX, ws, entry.metadata.fields, detectedModId);
+      const parsed = parseWorksheetForModule(sheetRows, entry.metadata.fields, detectedModId);
       if (parsed.rows.length > 0 && !foundByModule.has(detectedModId)) {
         foundByModule.set(detectedModId, {
           sheetName: sName,
@@ -579,23 +558,25 @@ export function ImportExcelModal<T extends Record<string, any>>({
     setResultBanner(null);
 
     try {
-      const XLSX = await import('xlsx');
-      const buffer = await uploadedFile.arrayBuffer();
-      const wb = XLSX.read(buffer, { type: 'array' });
+      const wb = await readUploadedWorkbookSheets(uploadedFile);
+      if (wb.sheetNames.length === 0) {
+        setErrorMsg('File Excel tidak memiliki sheet yang dapat dibaca.');
+        return;
+      }
       setWorkbook(wb);
-      setAvailableSheets(wb.SheetNames);
+      setAvailableSheets(wb.sheetNames);
 
-      const batchDetected = scanBatchWorkbookSheets(XLSX, wb);
+      const batchDetected = scanBatchWorkbookSheets(wb);
       setDetectedBatchSheets(batchDetected);
       setImportAllDetectedSheets(batchDetected.length > 1);
 
       const bestSheet =
-        wb.SheetNames.find(
+        wb.sheetNames.find(
           (s) =>
             (moduleId && resolveModuleIdForExcelSheet(s) === moduleId) ||
             normalizeCol(s).includes(normalizeCol(moduleTitle)) ||
             normalizeCol(moduleTitle).includes(normalizeCol(s))
-        ) || wb.SheetNames[0];
+        ) || wb.sheetNames[0];
 
       setSelectedSheet(bestSheet);
       await parseSheetData(wb, bestSheet);
@@ -760,7 +741,7 @@ export function ImportExcelModal<T extends Record<string, any>>({
           <div className="border-2 border-dashed border-slate-300 rounded-xl p-5 text-center hover:border-blue-500 hover:bg-slate-50/50 transition-all cursor-pointer relative">
             <input
               type="file"
-              accept=".xlsx, .xls, .csv, text/csv"
+              accept=".xlsx, .csv, text/csv"
               onChange={handleFileChange}
               className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
             />
@@ -772,7 +753,7 @@ export function ImportExcelModal<T extends Record<string, any>>({
                 {file ? file.name : 'Klik atau seret file .xlsx / .csv ke sini'}
               </span>
               <span className="text-xs text-slate-400 mt-1">
-                Format Excel (.xlsx / .xls) dianjurkan agar NIS, NIK, dan No. HP tidak berubah
+                Format Excel (.xlsx) dianjurkan agar NIS, NIK, dan No. HP tidak berubah
               </span>
             </div>
           </div>

@@ -94,7 +94,13 @@ interface MonitoringEntryStepProps {
     base: GradeScoresDraft,
     patch: Partial<GradeScoresDraft>
   ) => void;
-  onSaveEditedGradesFor: (stu: any, idx: number, stuKey: string) => void;
+  onSaveEditedGradesFor: (
+    stu: any,
+    idx: number,
+    stuKey: string,
+    overrideScores?: GradeScoresDraft
+  ) => Promise<void> | void;
+  onVerifiedDudiPic: (nextPic: string) => void;
   onChangeDudiPemimpin: (val: string) => void;
   onChangeDudiPic: (val: string) => void;
   onChangeDudiTelp: (val: string) => void;
@@ -171,6 +177,7 @@ export const MonitoringEntryStep: React.FC<MonitoringEntryStepProps> = ({
   onCancelEditGradeFor,
   onUpdateGradeEditDraftFor,
   onSaveEditedGradesFor,
+  onVerifiedDudiPic,
   onChangeDudiPemimpin,
   onChangeDudiPic,
   onChangeDudiTelp,
@@ -423,6 +430,15 @@ export const MonitoringEntryStep: React.FC<MonitoringEntryStepProps> = ({
                 editingGradeByStudent={editingGradeByStudent}
                 savingGradeEdit={savingGradeEdit}
                 activeFocusStudentKey={activeFocusStudentKey}
+                selectedDudi={selectedDudi}
+                dudiPemimpin={dudiPemimpin}
+                dudiPic={dudiPic}
+                dudiTelp={dudiTelp}
+                dudiHariMulai={dudiHariMulai}
+                dudiHariSelesai={dudiHariSelesai}
+                dudiJamMulai={dudiJamMulai}
+                dudiJamSelesai={dudiJamSelesai}
+                onVerifiedDudiPic={onVerifiedDudiPic}
                 onOpenStudentFocus={onOpenStudentFocus}
                 onCloseStudentFocus={onCloseStudentFocus}
                 onToggleBatchStudent={onToggleBatchStudent}

@@ -1,7 +1,10 @@
 import { GoogleSheetClient } from '../GoogleSheetClient';
 import { GoogleDriveSheetService } from '../GoogleDriveSheetService';
 import { getDependentSheets } from '../types/sheetBlueprint';
-import { getAdminSessionToken } from '../auth/LocalAccountAuthService';
+import {
+  buildAdminAuthHeaders,
+  getAdminSessionToken,
+} from '../auth/LocalAccountAuthService';
 import {
   safeFetchJson,
   HtmlResponseError,
@@ -21,13 +24,7 @@ export const INFRA_ERROR_CODES = new Set([
   'GAS_NOT_CONFIGURED',
   'GAS_INVALID_URL',
   'GAS_AUTH_REQUIRED',
-  'GAS_INVALID_RESPONSE',
-  'GAS_FETCH_FAILED',
-  'GAS_WRITE_FAILED',
-  'GAS_WRITE_ERROR',
-  'GAS_ERROR',
   'SPREADSHEET_NOT_CONFIGURED',
-  'INTERNAL_ERROR',
 ]);
 
 export function clearDirectSheetCache(): void {
@@ -247,7 +244,7 @@ export async function writeSheetDirect(
   if (token) {
     await safeFetchJson(`/api/cache/invalidate?sheet=${encodeURIComponent(sheetName)}`, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${token}` },
+      headers: buildAdminAuthHeaders(token),
       timeoutMs: 2_500,
     }).catch(() => {});
   }
@@ -255,48 +252,74 @@ export async function writeSheetDirect(
 }
 
 /**
- * Runs server endpoint first; automatically switches to direct Firestore-configured GAS when:
- * 1) The hosting environment serves SPA index.html (HTTP 200 HTML) for /api/*, OR
- * 2) The backend /api/* reports a GAS/config error that direct GAS can diagnose directly.
+ * Runs server endpoint first; switches to direct Firestore-configured GAS ONLY when:
+ * 1) The hosting environment serves SPA index.html (HTTP 200 HTML) or 404/405 for /api/*, OR
+ * 2) Backend /api/* reports missing/unconfigured Cloud Server settings.
+ * Server busy (503/429) performs up to 3 measured jittered retries on /api/* and NEVER floods GAS directly.
  */
 export async function callPublicEndpoint<T>(
   apiCall: () => Promise<{ ok: boolean; status: number; data: any }>,
-  directClientCall: () => Promise<T>
+  directClientCall: () => Promise<T>,
+  options?: {
+    maxBusyRetries?: number;
+    onQueueRetry?: (attempt: number, maxRetries: number, delayMs: number) => void;
+  }
 ): Promise<T> {
-  try {
-    const { ok, status, data } = await apiCall();
-    if (ok && data?.success) {
-      return data as T;
-    }
+  const maxBusyRetries = options?.maxBusyRetries ?? 3;
+  const backoffWindows = [1_100, 2_200, 3_400];
 
-    const errCode = String(data?.code || '');
-    // Do NOT trigger slow duplicate direct retry if the backend already timed out talking to GAS
-    if (errCode === 'GAS_TIMEOUT' || status === 504) {
-      throw new Error(
-        data?.message ||
-          'Koneksi ke Cloud Server melebihi batas waktu. Periksa koneksi internet atau coba beberapa saat lagi.'
-      );
-    }
+  for (let attempt = 0; attempt <= maxBusyRetries; attempt++) {
+    try {
+      const { ok, status, data } = await apiCall();
+      if (ok && data?.success) {
+        return data as T;
+      }
 
-    const isProxyRouteMissing =
-      (status === 404 && errCode !== 'PETUGAS_NOT_FOUND') ||
-      status === 405 ||
-      errCode === 'API_ROUTE_NOT_FOUND';
-    const isInfraFailure = INFRA_ERROR_CODES.has(errCode) || status >= 500 || isProxyRouteMissing;
-    if (!isInfraFailure) {
-      throw new Error(data?.message || `Permintaan ditolak (HTTP ${status}).`);
-    }
+      const errCode = String(data?.code || '');
+      if (errCode === 'GAS_TIMEOUT' || status === 504) {
+        throw new Error(
+          data?.message ||
+            'Koneksi ke Cloud Server melebihi batas waktu. Periksa koneksi internet atau coba beberapa saat lagi.'
+        );
+      }
 
-    return await directClientCall();
-  } catch (err: any) {
-    if (isTimeoutError(err)) {
+      const isTransientBusy = errCode === 'SERVICE_BUSY' || status === 503 || status === 429;
+      if (isTransientBusy) {
+        if (attempt < maxBusyRetries) {
+          const base = backoffWindows[Math.min(attempt, backoffWindows.length - 1)];
+          const jitterMs = base + Math.floor(Math.random() * 800);
+          options?.onQueueRetry?.(attempt + 1, maxBusyRetries, jitterMs);
+          await new Promise((resolve) => setTimeout(resolve, jitterMs));
+          continue;
+        }
+        throw new Error(
+          data?.message ||
+            'Antrean Cloud Server sedang penuh karena banyak akses bersamaan. Silakan coba kirim ulang beberapa detik lagi.'
+        );
+      }
+
+      const isProxyRouteMissing =
+        (status === 404 && errCode !== 'PETUGAS_NOT_FOUND') ||
+        status === 405 ||
+        errCode === 'API_ROUTE_NOT_FOUND';
+      const isProxyConfigFallback = INFRA_ERROR_CODES.has(errCode) || isProxyRouteMissing;
+
+      if (!isProxyConfigFallback) {
+        throw new Error(data?.message || `Permintaan ditolak (HTTP ${status}).`);
+      }
+
+      return await directClientCall();
+    } catch (err: any) {
+      if (isTimeoutError(err)) {
+        throw err;
+      }
+      if (isBackendProxyUnavailableError(err)) {
+        return directClientCall();
+      }
       throw err;
     }
-    if (isBackendProxyUnavailableError(err)) {
-      return directClientCall();
-    }
-    throw err;
   }
+  throw new Error('Permintaan ke Cloud Server gagal diproses.');
 }
 
 export async function resolveAuthToken(): Promise<string | null> {
@@ -329,10 +352,7 @@ export async function callAuthenticatedProxyWithGasAction<T extends { success: b
 
   try {
     const token = await resolveAuthToken();
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (token) {
-      headers['Authorization'] = `Bearer ${token}`;
-    }
+    const headers = buildAdminAuthHeaders(token, { 'Content-Type': 'application/json' });
     const { ok, status, data } = await safeFetchJson(proxyUrl, {
       method: 'POST',
       headers,
@@ -344,12 +364,12 @@ export async function callAuthenticatedProxyWithGasAction<T extends { success: b
     }
     const errCode = String(data?.code || '');
     const isProxyMissing = status === 404 || status === 405 || errCode === 'API_ROUTE_NOT_FOUND';
-    const isInfra = INFRA_ERROR_CODES.has(errCode) || status >= 500 || isProxyMissing;
-    if (!isInfra) {
+    const isConfigFallback = INFRA_ERROR_CODES.has(errCode) || isProxyMissing;
+    if (!isConfigFallback) {
       throw new Error(data?.message || `${proxyFailDefaultMsg} (HTTP ${status}).`);
     }
   } catch (err: any) {
-    if (!isBackendProxyUnavailableError(err) && !isNetworkFetchError(err)) {
+    if (!isBackendProxyUnavailableError(err)) {
       throw err;
     }
   }

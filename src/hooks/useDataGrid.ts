@@ -37,13 +37,30 @@ export function useDataGrid<T extends { id: string }>(
     if (hydrated || repository.hasHydratedData()) {
       const initFilter = options?.initialFilter || {};
       const initSearch = options?.initialSearch || '';
-      const res = repository.querySync(initFilter, { column: null, direction: 'asc' }, 1, initialPageSize, initSearch);
+      const hasInitFilterOrSearch =
+        Object.keys(initFilter).length > 0 || initSearch.trim().length > 0;
+      const res = repository.querySync(
+        initFilter,
+        { column: null, direction: 'asc' },
+        1,
+        Number.MAX_SAFE_INTEGER,
+        initSearch
+      );
       const baseFiltered = res.filteredData || res.data;
       const scopedAll = rowPredicate ? baseFiltered.filter(rowPredicate) : baseFiltered;
 
-      const unfilteredRes = repository.querySync({}, { column: null, direction: 'asc' }, 1, Number.MAX_SAFE_INTEGER, '');
-      const unfilteredBase = unfilteredRes.filteredData || unfilteredRes.data;
-      const unfilteredScoped = rowPredicate ? unfilteredBase.filter(rowPredicate) : unfilteredBase;
+      let unfilteredScoped = scopedAll;
+      if (hasInitFilterOrSearch) {
+        const unfilteredRes = repository.querySync(
+          {},
+          { column: null, direction: 'asc' },
+          1,
+          Number.MAX_SAFE_INTEGER,
+          ''
+        );
+        const unfilteredBase = unfilteredRes.filteredData || unfilteredRes.data;
+        unfilteredScoped = rowPredicate ? unfilteredBase.filter(rowPredicate) : unfilteredBase;
+      }
 
       return {
         data: scopedAll.slice(0, initialPageSize),
@@ -51,6 +68,7 @@ export function useDataGrid<T extends { id: string }>(
         unfilteredData: unfilteredScoped,
         total: scopedAll.length,
         hasCache: true,
+        dataVersion: repository.getDataVersion(),
       };
     }
     return {
@@ -59,6 +77,7 @@ export function useDataGrid<T extends { id: string }>(
       unfilteredData: [] as T[],
       total: 0,
       hasCache: false,
+      dataVersion: -1,
     };
   });
 
@@ -167,8 +186,11 @@ export function useDataGrid<T extends { id: string }>(
     }
   }, [options?.initialQueryNonce, options?.initialFilter, options?.initialSearch]);
 
+  const lastAppliedVersionRef = useRef<number>(initialSnapshot.dataVersion);
+  const skipFirstQueryEffectRef = useRef<boolean>(initialSnapshot.hasCache);
+
   const fetchData = useCallback(
-    async (silent = false) => {
+    async (silent = false, forceApply = false) => {
       repository.tryHydrateSync();
       if (!silent && !repository.hasHydratedData()) {
         setLoading(true);
@@ -180,7 +202,15 @@ export function useDataGrid<T extends { id: string }>(
         if (repoErr) {
           setLoadError(repoErr);
         }
-        applyLocalQuery();
+        const currentVer = repository.getDataVersion();
+        if (
+          forceApply ||
+          currentVer !== lastAppliedVersionRef.current ||
+          (lastAppliedVersionRef.current === -1 && repository.hasHydratedData())
+        ) {
+          applyLocalQuery();
+          lastAppliedVersionRef.current = currentVer;
+        }
         lastVisibleFetchRef.current = Date.now();
       } catch (e: any) {
         console.error('Failed to query data', e);
@@ -189,7 +219,7 @@ export function useDataGrid<T extends { id: string }>(
         setLoading(false);
       }
     },
-    [repository, applyLocalQuery]
+    [repository, applyLocalQuery, initialSnapshot.hasCache]
   );
 
   useEffect(() => {
@@ -198,6 +228,10 @@ export function useDataGrid<T extends { id: string }>(
 
   // Synchronous local query on search/filter/sort/page/scope changes (zero API/listener churn)
   useEffect(() => {
+    if (skipFirstQueryEffectRef.current) {
+      skipFirstQueryEffectRef.current = false;
+      return;
+    }
     applyLocalQuery({
       filter,
       sort,
@@ -205,7 +239,8 @@ export function useDataGrid<T extends { id: string }>(
       pageSize,
       search: deferredSearch,
     });
-  }, [applyLocalQuery, filter, sort, page, pageSize, deferredSearch, rowPredicate]);
+    lastAppliedVersionRef.current = repository.getDataVersion();
+  }, [applyLocalQuery, filter, sort, page, pageSize, deferredSearch, rowPredicate, repository]);
 
   useEffect(() => {
     const client = GoogleSheetClient.getInstance();
@@ -219,34 +254,29 @@ export function useDataGrid<T extends { id: string }>(
       }
     });
 
-    const onVisibilityOrFocus = () => {
+    const onVisibilityChange = () => {
       if (
-        (typeof document === 'undefined' || document.visibilityState === 'visible') &&
-        Date.now() - lastVisibleFetchRef.current > 20_000
+        typeof document !== 'undefined' &&
+        document.visibilityState === 'visible' &&
+        Date.now() - lastVisibleFetchRef.current > 120_000
       ) {
         fetchData(true);
       }
     };
     if (typeof document !== 'undefined') {
-      document.addEventListener('visibilitychange', onVisibilityOrFocus);
-    }
-    if (typeof window !== 'undefined') {
-      window.addEventListener('focus', onVisibilityOrFocus);
+      document.addEventListener('visibilitychange', onVisibilityChange);
     }
 
     return () => {
       unsubConfig();
       unsubRepo();
       if (typeof document !== 'undefined') {
-        document.removeEventListener('visibilitychange', onVisibilityOrFocus);
-      }
-      if (typeof window !== 'undefined') {
-        window.removeEventListener('focus', onVisibilityOrFocus);
+        document.removeEventListener('visibilitychange', onVisibilityChange);
       }
     };
   }, [fetchData, repository]);
 
-  const handleSort = (columnKey: string) => {
+  const handleSort = useCallback((columnKey: string) => {
     setSort((prev) => {
       if (prev.column === columnKey) {
         return {
@@ -257,39 +287,37 @@ export function useDataGrid<T extends { id: string }>(
       return { column: columnKey, direction: 'asc' };
     });
     setPage(1);
-  };
+  }, []);
 
-  const handleSearch = (q: string) => {
+  const handleSearch = useCallback((q: string) => {
     setSearch(q);
     setPage(1);
-  };
+  }, []);
 
-  const handleFilterChange = (newFilter: FilterState) => {
+  const handleFilterChange = useCallback((newFilter: FilterState) => {
     setFilter(newFilter);
     setPage(1);
-  };
+  }, []);
 
-  const resetFilter = () => {
+  const resetFilter = useCallback(() => {
     setFilter({});
     setSearch('');
     setPage(1);
-  };
+  }, []);
 
-  const toggleSelectRow = (id: string) => {
+  const toggleSelectRow = useCallback((id: string) => {
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
-  };
+  }, []);
 
-  const toggleSelectAll = () => {
-    if (selectedIds.length === data.length && data.length > 0) {
-      setSelectedIds([]);
-    } else {
-      setSelectedIds(data.map((r) => r.id));
-    }
-  };
+  const toggleSelectAll = useCallback(() => {
+    setSelectedIds((prev) =>
+      prev.length === data.length && data.length > 0 ? [] : data.map((r) => r.id)
+    );
+  }, [data]);
 
-  const clearSelection = () => {
+  const clearSelection = useCallback(() => {
     setSelectedIds([]);
-  };
+  }, []);
 
   const deleteRow = async (id: string) => {
     const success = await repository.delete(id);

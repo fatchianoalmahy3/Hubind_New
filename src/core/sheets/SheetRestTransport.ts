@@ -1,5 +1,8 @@
 import { GoogleDriveSheetService } from '../GoogleDriveSheetService';
-import { getAdminSessionToken } from '../auth/LocalAccountAuthService';
+import {
+  buildAdminAuthHeaders,
+  getAdminSessionToken,
+} from '../auth/LocalAccountAuthService';
 import {
   CORE_ADMIN_BOOTSTRAP_TABLES,
   SHEET_TO_REST_RESOURCE,
@@ -110,10 +113,7 @@ export class SheetRestTransport {
           `/api/admin/gas-ping${qs ? `?${qs}` : ''}`,
           {
             method: 'GET',
-            headers: {
-              Accept: 'application/json',
-              Authorization: `Bearer ${bearerToken}`,
-            },
+            headers: buildAdminAuthHeaders(bearerToken, { Accept: 'application/json' }),
           }
         );
         if (ok && json?.success) {
@@ -187,10 +187,9 @@ export class SheetRestTransport {
       if (!bearerToken) return { ok: false, notModified: false };
       const requestStartedAt = Date.now();
 
-      const headers: Record<string, string> = {
+      const headers = buildAdminAuthHeaders(bearerToken, {
         Accept: 'application/json',
-        Authorization: `Bearer ${bearerToken}`,
-      };
+      });
       if (!forceFresh && etagHeader) {
         headers['If-None-Match'] = etagHeader;
       }
@@ -204,7 +203,7 @@ export class SheetRestTransport {
 
       const res = await safeFetchJson(`/api/v1/bootstrap?${params.toString()}`, {
         method: 'GET',
-        timeoutMs: 35_000,
+        timeoutMs: 31_000,
         headers,
       });
 
@@ -226,7 +225,7 @@ export class SheetRestTransport {
             if (!forceFresh && lastLocalMut >= requestStartedAt) {
               return;
             }
-            const normalized = normalizer.normalizeExternalRows(tableName, rawRows);
+            const normalized = await normalizer.normalizeExternalRowsAsync(tableName, rawRows);
             await this.snapshotCache.saveCachedSnapshot(
               ctx.spreadsheetId,
               ctx.activeYear,
@@ -299,11 +298,8 @@ export class SheetRestTransport {
 
       const res = await safeFetchJson(`/api/v1/bootstrap?${params.toString()}`, {
         method: 'GET',
-        timeoutMs: 35_000,
-        headers: {
-          Accept: 'application/json',
-          Authorization: `Bearer ${bearerToken}`,
-        },
+        timeoutMs: 31_000,
+        headers: buildAdminAuthHeaders(bearerToken, { Accept: 'application/json' }),
       });
 
       const json = res.data;
@@ -318,7 +314,7 @@ export class SheetRestTransport {
       await Promise.all(
         Object.entries(json.tables).map(async ([tableName, rawRows]) => {
           if (!Array.isArray(rawRows)) return;
-          const normalized = normalizer.normalizeExternalRows(tableName, rawRows);
+          const normalized = await normalizer.normalizeExternalRowsAsync(tableName, rawRows);
           await this.snapshotCache.saveCachedSnapshot(
             ctx.spreadsheetId,
             ctx.activeYear,
@@ -429,10 +425,9 @@ export class SheetRestTransport {
           const qsStr = qsParams.toString();
           const urlSuffix = qsStr ? `?${qsStr}` : '';
 
-          const headers: Record<string, string> = {
+          const headers = buildAdminAuthHeaders(bearerToken, {
             Accept: 'application/json',
-            Authorization: `Bearer ${bearerToken}`,
-          };
+          });
           if (!forceFresh && !isProjected && priorSnapshot?.etag) {
             headers['If-None-Match'] = priorSnapshot.etag;
           }
@@ -462,7 +457,7 @@ export class SheetRestTransport {
           }
 
           if (ok && json?.success && Array.isArray(json.data)) {
-            const normalized = normalizer.normalizeExternalRows(sheetName, json.data);
+            const normalized = await normalizer.normalizeExternalRowsAsync(sheetName, json.data);
             if (!isProjected) {
               await this.snapshotCache.saveCachedSnapshot(
                 ctx.spreadsheetId,
@@ -480,14 +475,18 @@ export class SheetRestTransport {
           }
 
           if (
-            json?.message &&
-            status >= 400 &&
-            status < 500 &&
-            status !== 401 &&
-            status !== 403 &&
-            status !== 404
+            status === 429 ||
+            status >= 500 ||
+            (json?.message &&
+              status >= 400 &&
+              status < 500 &&
+              status !== 401 &&
+              status !== 403 &&
+              status !== 404)
           ) {
-            throw new Error(json.message);
+            throw new Error(
+              json?.message || `Gagal memuat data [${sheetName}] dari server (HTTP ${status}).`
+            );
           }
         } catch (proxyErr: any) {
           if (!isBackendProxyUnavailableError(proxyErr)) {
@@ -514,7 +513,7 @@ export class SheetRestTransport {
           throw new Error(`Cloud Server gagal memuat data modul (${status}).`);
         }
         if ((json.status === 'success' || json.success) && Array.isArray(json.data)) {
-          const normalized = normalizer.normalizeExternalRows(sheetName, json.data);
+          const normalized = await normalizer.normalizeExternalRowsAsync(sheetName, json.data);
           await this.snapshotCache.saveCachedSnapshot(
             ctx.spreadsheetId,
             ctx.activeYear,
@@ -619,34 +618,52 @@ export class SheetRestTransport {
       }
 
       try {
-        const { ok, status, data: json } = await safeFetchJson(endpoint, {
-          method,
-          timeoutMs: 25_000,
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${bearerToken}`,
-          },
-          body: JSON.stringify(requestBody),
-        });
-        if (ok && json?.success && json?.verified !== false) {
-          this.snapshotCache.markSheetMutated(ctx.spreadsheetId, ctx.activeYear, sheetName);
-          return {
-            verified: json?.verified !== false,
-            savedId: typeof json?.savedId === 'string' ? json.savedId : undefined,
-            sheetRowNumber:
-              typeof json?.sheetRowNumber === 'number' && json.sheetRowNumber >= 2
-                ? json.sheetRowNumber
-                : undefined,
-            savedAt: typeof json?.savedAt === 'string' ? json.savedAt : undefined,
-          };
+        const busyBackoffs = [1_000, 2_000, 3_200];
+        let lastStatus = 0;
+        let lastJson: any = null;
+
+        for (let attempt = 0; attempt <= 3; attempt++) {
+          const { ok, status, data: json } = await safeFetchJson(endpoint, {
+            method,
+            timeoutMs: 31_000,
+            headers: buildAdminAuthHeaders(bearerToken, {
+              'Content-Type': 'application/json',
+            }),
+            body: JSON.stringify(requestBody),
+          });
+          lastStatus = status;
+          lastJson = json;
+
+          if (ok && json?.success && json?.verified !== false) {
+            this.snapshotCache.markSheetMutated(ctx.spreadsheetId, ctx.activeYear, sheetName);
+            return {
+              verified: json?.verified !== false,
+              savedId: typeof json?.savedId === 'string' ? json.savedId : undefined,
+              sheetRowNumber:
+                typeof json?.sheetRowNumber === 'number' && json.sheetRowNumber >= 2
+                  ? json.sheetRowNumber
+                  : undefined,
+              savedAt: typeof json?.savedAt === 'string' ? json.savedAt : undefined,
+            };
+          }
+
+          const isBusy =
+            status === 503 || status === 429 || String(json?.code || '') === 'SERVICE_BUSY';
+          if (isBusy && attempt < 3) {
+            const delay = busyBackoffs[attempt] + Math.floor(Math.random() * 600);
+            await new Promise((r) => setTimeout(r, delay));
+            continue;
+          }
+          break;
         }
+
         // Never silently bypass backend RBAC (401/403), validation (400/404), or server write errors (502/500)
         // by falling through to unauthenticated browser-to-GAS POST.
-        if (status > 0 && (status !== 404 || json?.message || json?.code)) {
+        if (lastStatus > 0 && (lastStatus !== 404 || lastJson?.message || lastJson?.code)) {
           throw new Error(
-            json?.message ||
-              json?.error ||
-              `Cloud Server menolak penyimpanan data [${sheetName}] (HTTP ${status}).`
+            lastJson?.message ||
+              lastJson?.error ||
+              `Cloud Server menolak penyimpanan data [${sheetName}] (HTTP ${lastStatus}).`
           );
         }
       } catch (proxyErr: any) {
@@ -678,7 +695,7 @@ export class SheetRestTransport {
     try {
       const { ok, status, data: json } = await safeFetchJson(gasUrl, {
         method: 'POST',
-        timeoutMs: 22_000,
+        timeoutMs: 35_000,
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         redirect: 'follow',
         body: JSON.stringify({
@@ -706,7 +723,7 @@ export class SheetRestTransport {
         await safeFetchJson(`/api/cache/invalidate?sheet=${encodeURIComponent(sheetName)}`, {
           method: 'POST',
           timeoutMs: 2_500,
-          headers: { Authorization: `Bearer ${bearerToken}` },
+          headers: buildAdminAuthHeaders(bearerToken),
         }).catch(() => {});
       }
       return {
@@ -755,11 +772,10 @@ export class SheetRestTransport {
     try {
       const { ok, status, data: json } = await safeFetchJson('/api/v1/relations/recalculate', {
         method: 'POST',
-        timeoutMs: 35_000,
-        headers: {
+        timeoutMs: 31_000,
+        headers: buildAdminAuthHeaders(bearerToken, {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${bearerToken}`,
-        },
+        }),
         body: JSON.stringify({ scope, forceRefresh, mutationHint }),
       });
 
@@ -821,7 +837,7 @@ export class SheetRestTransport {
     if (!ctx.spreadsheetId || !ctx.gasDeployUrl || !ctx.isOnline) {
       return {
         success: false,
-        message: 'Pastikan Spreadsheet ID dan URL GAS Endpoint aktif sebelum migrasi rumus.',
+        message: 'Pastikan ID Database Cloud Server dan URL Endpoint Server aktif sebelum migrasi rumus.',
       };
     }
 
@@ -845,7 +861,7 @@ export class SheetRestTransport {
           await safeFetchJson('/api/cache/invalidate', {
             method: 'POST',
             timeoutMs: 2_500,
-            headers: { Authorization: `Bearer ${bearerToken}` },
+            headers: buildAdminAuthHeaders(bearerToken),
           }).catch(() => {});
         }
         return {

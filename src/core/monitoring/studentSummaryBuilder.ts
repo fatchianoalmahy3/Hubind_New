@@ -6,6 +6,7 @@ import {
 } from '../types/schema';
 import { normalizeToIsoDate } from '../utils/dateHelpers';
 import { stripNisSymbols } from '../utils/nisHelpers';
+import { normalizeDudiMatchKey } from '../utils/relationHelpers';
 import {
   parseFormat0701FromRow,
   parsePenarikanFromRow,
@@ -42,6 +43,8 @@ export interface StageLogEntry {
   penarikanMeta?: PenarikanMetaData;
   tanggal: string;
   status: string;
+  verifikasiKakomli?: string;
+  verifikasiHubin?: string;
 }
 
 export interface StudentMonitoringSummary {
@@ -131,6 +134,24 @@ export function buildStudentMonitoringSummary(
   const targetPlt = String(student.idPenempatan || '').trim();
   const targetNama = norm(student.nama);
   const targetDudi = norm(student.dudi_name);
+  const targetDudiMatch = normalizeDudiMatchKey(student.dudi_name);
+
+  const isSameDudi = (rawRowDudi: unknown): boolean => {
+    if (!targetDudi) return true;
+    const rowDudi = norm(rawRowDudi);
+    if (!rowDudi) return true;
+    if (rowDudi === targetDudi || rowDudi.includes(targetDudi) || targetDudi.includes(rowDudi)) {
+      return true;
+    }
+    const rowDudiMatch = normalizeDudiMatchKey(rawRowDudi);
+    return Boolean(
+      targetDudiMatch &&
+        rowDudiMatch &&
+        (rowDudiMatch === targetDudiMatch ||
+          rowDudiMatch.includes(targetDudiMatch) ||
+          targetDudiMatch.includes(rowDudiMatch))
+    );
+  };
 
   let matchedMonitoring: any[];
   if (lookupIndex) {
@@ -147,13 +168,13 @@ export function buildStudentMonitoringSummary(
       const rowDaftar = norm(row.Daftar_Siswa ?? row.daftarSiswa ?? '');
       const rowDaftarDigits = stripNisSymbols(rowDaftar);
       const rowNamaSiswa = norm(row.Nama_Siswa ?? row.namaSiswa ?? '');
-      const rowDudi = norm(row.DUDI_Tujuan ?? row.dudiTujuan ?? '');
+      const rowDudiRaw = row.DUDI_Tujuan ?? row.dudiTujuan ?? '';
       if (
         (targetNisDigits && rowDaftarDigits.includes(targetNisDigits)) ||
         (targetNisRaw && targetNisRaw !== '-' && rowDaftar.includes(targetNisRaw.toLowerCase())) ||
         (targetNama &&
           (rowNamaSiswa === targetNama || rowDaftar.includes(targetNama)) &&
-          (!targetDudi || !rowDudi || rowDudi === targetDudi || rowDudi.includes(targetDudi)))
+          isSameDudi(rowDudiRaw))
       ) {
         seen.add(row);
       }
@@ -167,7 +188,7 @@ export function buildStudentMonitoringSummary(
       const rowDaftar = norm(row.Daftar_Siswa ?? row.daftarSiswa ?? '');
       const rowDaftarDigits = stripNisSymbols(rowDaftar);
       const rowNamaSiswa = norm(row.Nama_Siswa ?? row.namaSiswa ?? '');
-      const rowDudi = norm(row.DUDI_Tujuan ?? row.dudiTujuan ?? '');
+      const rowDudiRaw = row.DUDI_Tujuan ?? row.dudiTujuan ?? '';
 
       if (targetNisDigits && rowNisDigits === targetNisDigits) return true;
       if (targetNisRaw && targetNisRaw !== '-' && rowNisRaw === targetNisRaw) return true;
@@ -177,7 +198,7 @@ export function buildStudentMonitoringSummary(
       if (
         targetNama &&
         (rowNamaSiswa === targetNama || rowDaftar.includes(targetNama)) &&
-        (!targetDudi || !rowDudi || rowDudi === targetDudi || rowDudi.includes(targetDudi))
+        isSameDudi(rowDudiRaw)
       ) {
         return true;
       }
@@ -226,6 +247,10 @@ export function buildStudentMonitoringSummary(
           normalizeToIsoDate(row.Tanggal_Kunjungan ?? row.tanggalKunjungan ?? '') ||
           String(row.Tanggal_Kunjungan ?? row.tanggalKunjungan ?? ''),
         status,
+        verifikasiKakomli: String(
+          row.Verifikasi_Kakomli ?? row.verifikasiKakomli ?? ''
+        ).trim(),
+        verifikasiHubin: String(row.Verifikasi_Hubin ?? row.verifikasiHubin ?? '').trim(),
       };
     }
 

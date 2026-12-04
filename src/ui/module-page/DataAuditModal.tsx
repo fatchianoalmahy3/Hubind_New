@@ -122,7 +122,7 @@ export const DataAuditModal: React.FC<DataAuditModalProps> = ({
 
   const subtitle =
     mode === 'siswa_pkl'
-      ? 'Menarik data terbaru Spreadsheet, mendeteksi siswa terhapus (orphan), duplikat aktif, dan status tidak standar'
+      ? 'Menarik data terbaru Cloud Server, mendeteksi siswa terhapus (orphan), duplikat aktif, dan status tidak standar'
       : mode === 'siswa'
         ? 'Pengecekan 2 kondisi: duplikat NIS identik dipisahkan dari nama kembar yang NIS-nya berbeda'
         : 'Mendeteksi nama DUDI kembar (termasuk beda penulisan PT/CV/spasi) dan menggabungkan relasinya';
@@ -188,7 +188,7 @@ export const DataAuditModal: React.FC<DataAuditModalProps> = ({
                 Menarik Data Terbaru &amp; Memeriksa Konsistensi...
               </div>
               <p className="text-xs text-slate-500 text-center max-w-md">
-                Sistem sedang menyinkronkan Spreadsheet terbaru (Master Siswa, Master DUDI, Guru
+                Sistem sedang menyinkronkan data Cloud Server terbaru (Master Siswa, Master DUDI, Guru
                 Pendamping, dan Data Penempatan PKL).
               </p>
             </div>
@@ -316,7 +316,7 @@ export const DataAuditModal: React.FC<DataAuditModalProps> = ({
                             Siswa Tidak Terdaftar di Master Siswa ({placementReport.orphanPlacements.length})
                           </div>
                           <div className="text-[11px] text-slate-500 mt-0.5">
-                            Biasanya muncul setelah Anda menghapus baris siswa/duplikat langsung di Spreadsheet.
+                            Biasanya muncul setelah Anda menghapus baris siswa/duplikat langsung di Cloud Server.
                           </div>
                         </div>
                         {placementReport.orphanPlacements.length > 0 && (

@@ -53,7 +53,7 @@ function ensureRestMutationAllowed(
   }
 
   if (role === 'Waka') {
-    if (lowerTable === 'monitoring_5_tahap' && verb === 'UPDATE') {
+    if (lowerTable === 'monitoring_5_tahap' && (verb === 'UPDATE' || verb === 'BULK_UPDATE')) {
       return true;
     }
     res.status(403).json({
@@ -78,7 +78,7 @@ function ensureRestMutationAllowed(
 
   if (role === 'Kakomli') {
     const allowedKakomliWrite =
-      (lowerTable === 'monitoring_5_tahap' && verb === 'UPDATE') ||
+      (lowerTable === 'monitoring_5_tahap' && (verb === 'UPDATE' || verb === 'BULK_UPDATE')) ||
       (lowerTable === 'data_pengajuan_pkl' && (verb === 'UPDATE' || verb === 'BULK_UPDATE')) ||
       (lowerTable === 'master_siswa_xi' && (verb === 'UPDATE' || verb === 'BULK_UPDATE')) ||
       (lowerTable === 'data_perizinan_pkl' && (verb === 'CREATE' || verb === 'IMPORT'));

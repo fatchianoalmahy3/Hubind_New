@@ -8,7 +8,12 @@ import {
 } from 'firebase/firestore';
 import { db, auth, OperationType, handleFirestoreError, isTransientFirestoreError } from './firebaseApp';
 import type { AcademicYearConfig, WorkspaceTemplateConfig } from '../GoogleSheetClient';
-import { DEFAULT_MONITORING_STAGE_CONTROL, type MonitoringStageControl } from '../types/schema';
+import {
+  DEFAULT_MONITORING_STAGE_CONTROL,
+  type MonitoringStageControl,
+  type RaportCriteriaConfig,
+} from '../types/schema';
+import { normalizeRaportCriteria } from '../utils/raportCriteriaHelpers';
 import { normalizeGasUrl } from '../utils/safeFetchJson';
 
 export const BOOTSTRAP_ADMIN_EMAIL = 'fatchiano1@gmail.com';
@@ -34,6 +39,7 @@ export interface PersistedWorkspaceConfig {
   academicYears: AcademicYearConfig[];
   templates: WorkspaceTemplateConfig[];
   monitoringStageControl?: MonitoringStageControl;
+  raportCriteria?: RaportCriteriaConfig;
 }
 
 export const EMPTY_DEFAULT_TEMPLATES: WorkspaceTemplateConfig[] = [
@@ -112,6 +118,7 @@ export const EMPTY_WORKSPACE_CONFIG: PersistedWorkspaceConfig = {
   academicYears: [],
   templates: EMPTY_DEFAULT_TEMPLATES,
   monitoringStageControl: { ...DEFAULT_MONITORING_STAGE_CONTROL, unlockedStages: [...DEFAULT_MONITORING_STAGE_CONTROL.unlockedStages] },
+  raportCriteria: normalizeRaportCriteria(undefined),
 };
 
 function sanitizeString(val: unknown, maxLen: number): string {
@@ -217,6 +224,7 @@ function normalizeConfigData(raw: Record<string, any> | undefined): PersistedWor
       academicYears: [],
       templates: [...EMPTY_DEFAULT_TEMPLATES],
       monitoringStageControl: normalizeMonitoringStageControl(undefined),
+      raportCriteria: normalizeRaportCriteria(undefined),
     };
   }
 
@@ -289,6 +297,7 @@ function normalizeConfigData(raw: Record<string, any> | undefined): PersistedWor
     academicYears,
     templates,
     monitoringStageControl: normalizeMonitoringStageControl(raw.monitoringStageControl),
+    raportCriteria: normalizeRaportCriteria(raw.raportCriteria),
   };
 }
 
@@ -403,6 +412,7 @@ export class WorkspaceConfigStore {
       academicYears: sanitized.academicYears,
       templates: sanitized.templates,
       monitoringStageControl: normalizeMonitoringStageControl(sanitized.monitoringStageControl),
+      raportCriteria: normalizeRaportCriteria(sanitized.raportCriteria),
       updatedBy: user.uid.slice(0, 128),
       updatedAt: serverTimestamp(),
     };

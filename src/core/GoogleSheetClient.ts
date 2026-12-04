@@ -7,10 +7,16 @@ import {
   PersistedWorkspaceConfig,
   normalizeMonitoringStageControl,
 } from './firebase/WorkspaceConfigStore';
-import { DEFAULT_MONITORING_STAGE_CONTROL, type MonitoringStageControl } from './types/schema';
+import {
+  DEFAULT_MONITORING_STAGE_CONTROL,
+  type MonitoringStageControl,
+  type RaportCriteriaConfig,
+} from './types/schema';
+import { normalizeRaportCriteria } from './utils/raportCriteriaHelpers';
 import type { Unsubscribe } from 'firebase/firestore';
-import { normalizeGasUrl } from './utils/safeFetchJson';
+import { normalizeGasUrl, safeFetchJson } from './utils/safeFetchJson';
 import { IndexedDbSheetCache } from './cache/IndexedDbSheetCache';
+import { buildAdminAuthHeaders } from './auth/LocalAccountAuthService';
 import { SheetSnapshotCache } from './sheets/SheetSnapshotCache';
 import { SheetRestTransport, type SheetTransportContext } from './sheets/SheetRestTransport';
 import {
@@ -25,6 +31,7 @@ import {
   triggerAutoGenerateAllSheetsAndFormAction,
   updateCentralLinksAction,
   updateMonitoringStageControlAction,
+  updateRaportCriteriaAction,
   updateTemplatesAction,
 } from './sheets/WorkspaceYearConfigActions';
 
@@ -43,6 +50,7 @@ export interface SheetConnectionConfig {
   academicYears: AcademicYearConfig[];
   templates: WorkspaceTemplateConfig[];
   monitoringStageControl: MonitoringStageControl;
+  raportCriteria: RaportCriteriaConfig;
 }
 
 export class GoogleSheetClient {
@@ -60,6 +68,7 @@ export class GoogleSheetClient {
     ...DEFAULT_MONITORING_STAGE_CONTROL,
     unlockedStages: [...DEFAULT_MONITORING_STAGE_CONTROL.unlockedStages],
   };
+  private raportCriteria: RaportCriteriaConfig = normalizeRaportCriteria(undefined);
   private isFirestoreHydrated: boolean = false;
   private lastTestedAt: string | null = null;
   private unsubscribeFirestore: Unsubscribe | null = null;
@@ -137,6 +146,7 @@ export class GoogleSheetClient {
         academicYears: this.academicYears,
         templates: this.templates,
         monitoringStageControl: this.monitoringStageControl,
+        raportCriteria: this.raportCriteria,
       }),
       setState: (patch) => {
         if (patch.activeYear !== undefined) this.activeYear = patch.activeYear;
@@ -149,6 +159,9 @@ export class GoogleSheetClient {
         if (patch.templates !== undefined) this.templates = patch.templates;
         if (patch.monitoringStageControl !== undefined) {
           this.monitoringStageControl = patch.monitoringStageControl;
+        }
+        if (patch.raportCriteria !== undefined) {
+          this.raportCriteria = normalizeRaportCriteria(patch.raportCriteria);
         }
         if (patch.lastTestedAt !== undefined) this.lastTestedAt = patch.lastTestedAt;
       },
@@ -194,6 +207,7 @@ export class GoogleSheetClient {
         ? cfg.templates
         : [...EMPTY_DEFAULT_TEMPLATES];
     this.monitoringStageControl = normalizeMonitoringStageControl(cfg.monitoringStageControl);
+    this.raportCriteria = normalizeRaportCriteria(cfg.raportCriteria);
 
     const currentYearObj =
       this.academicYears.find((ay) => ay.year === this.activeYear) || this.academicYears[0];
@@ -213,6 +227,7 @@ export class GoogleSheetClient {
     const prevSpreadsheetName = this.spreadsheetName;
     const prevTemplatesSig = JSON.stringify(this.templates || []);
     const prevStageControlSig = JSON.stringify(this.monitoringStageControl);
+    const prevRaportCriteriaSig = JSON.stringify(this.raportCriteria);
 
     this.hydrateSyncFromCachedConfig(cfg);
 
@@ -236,7 +251,8 @@ export class GoogleSheetClient {
       coreChanged ||
       prevSpreadsheetName !== this.spreadsheetName ||
       prevTemplatesSig !== JSON.stringify(this.templates || []) ||
-      prevStageControlSig !== JSON.stringify(this.monitoringStageControl);
+      prevStageControlSig !== JSON.stringify(this.monitoringStageControl) ||
+      prevRaportCriteriaSig !== JSON.stringify(this.raportCriteria);
 
     const firstHydration = !this.isFirestoreHydrated;
     this.isFirestoreHydrated = true;
@@ -256,6 +272,7 @@ export class GoogleSheetClient {
       academicYears: this.academicYears,
       templates: this.templates,
       monitoringStageControl: normalizeMonitoringStageControl(this.monitoringStageControl),
+      raportCriteria: normalizeRaportCriteria(this.raportCriteria),
     };
   }
 
@@ -327,6 +344,7 @@ export class GoogleSheetClient {
       academicYears: this.academicYears,
       templates: this.templates,
       monitoringStageControl: normalizeMonitoringStageControl(this.monitoringStageControl),
+      raportCriteria: normalizeRaportCriteria(this.raportCriteria),
     };
   }
 
@@ -354,6 +372,10 @@ export class GoogleSheetClient {
     return normalizeMonitoringStageControl(this.monitoringStageControl);
   }
 
+  public getRaportCriteria(): RaportCriteriaConfig {
+    return normalizeRaportCriteria(this.raportCriteria);
+  }
+
   public getSpreadsheetId(): string {
     return this.spreadsheetId;
   }
@@ -366,9 +388,10 @@ export class GoogleSheetClient {
     const saved = await WorkspaceConfigStore.saveConfigToFirestore(this.toPersistedPayload());
     this.applyConfig(saved);
     const bearerToken = await this.transport.resolveAuthBearerToken();
-    fetch('/api/cache/invalidate', {
+    safeFetchJson('/api/cache/invalidate', {
       method: 'POST',
-      headers: bearerToken ? { Authorization: `Bearer ${bearerToken}` } : undefined,
+      headers: buildAdminAuthHeaders(bearerToken),
+      timeoutMs: 2_500,
     }).catch(() => {});
   }
 
@@ -436,6 +459,10 @@ export class GoogleSheetClient {
 
   public async updateMonitoringStageControl(control: MonitoringStageControl): Promise<boolean> {
     return updateMonitoringStageControlAction(this.getConfigMutableHost(), control);
+  }
+
+  public async updateRaportCriteria(criteria: RaportCriteriaConfig): Promise<boolean> {
+    return updateRaportCriteriaAction(this.getConfigMutableHost(), criteria);
   }
 
   public async pingGasConnection(customGasUrl?: string, customSpreadsheetId?: string) {
@@ -599,7 +626,7 @@ export class GoogleSheetClient {
           'Tersimpan di Cloud Server!',
           'success',
           receipt.sheetRowNumber
-            ? `Data berhasil ditulis ke Spreadsheet (Baris #${receipt.sheetRowNumber}).`
+            ? `Data berhasil ditulis ke Cloud Server (Baris #${receipt.sheetRowNumber}).`
             : 'Data berhasil ditulis dan disinkronkan ke Cloud Server.'
         );
       }

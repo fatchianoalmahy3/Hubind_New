@@ -74,8 +74,6 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   searchPlaceholder,
   activeFilterCount,
   onOpenFilterModal,
-  quickFilters,
-  onQuickFilterChange,
   onResetAllFilters,
   hasActiveSearchOrFilter = false,
   leftActions = [],
@@ -107,8 +105,6 @@ export const Toolbar: React.FC<ToolbarProps> = ({
     };
   }, [toolsMenuOpen]);
 
-  const hasQuickFilters = Boolean(quickFilters && quickFilters.length > 0 && onQuickFilterChange);
-
   const filterButton = (
     <AppButton
       variant="secondary"
@@ -117,8 +113,8 @@ export const Toolbar: React.FC<ToolbarProps> = ({
       iconOnlyOnMobile
       badge={activeFilterCount > 0 ? activeFilterCount : undefined}
       onClick={onOpenFilterModal}
-      title="Filter Data Lanjutan"
-      aria-label="Filter Data Lanjutan"
+      title="Filter Data"
+      aria-label="Filter Data"
     >
       Filter
     </AppButton>
@@ -148,7 +144,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           type="button"
           onClick={act.onClick}
           disabled={act.disabled || act.loading}
-          className={`relative h-9 min-w-9 px-2 sm:px-3.5 text-xs font-semibold rounded-lg bg-slate-900 hover:bg-slate-800 text-white transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer tabular-nums disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900/40 ${
+          className={`relative h-9 min-w-9 px-2 sm:px-3.5 text-xs font-semibold rounded-lg bg-[#0D2645] hover:bg-[#13355F] text-white transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer tabular-nums disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D2645]/40 ${
             act.className || ''
           }`}
           title={act.title || act.label}
@@ -193,7 +189,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
 
   return (
     <div className="bg-white border border-slate-200 rounded-xl p-2.5 sm:p-3 flex flex-col gap-2">
-      {/* Row 1: Search Input + Desktop Filter + Segmented View Switcher */}
+      {/* Row 1: Search Input + Reset + Filter Button + Segmented View Switcher */}
       <div className="flex items-center gap-1.5 sm:gap-2">
         <div className="relative flex-1 min-w-0">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -202,7 +198,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
             value={search}
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder={searchPlaceholder || 'Cari data...'}
-            className="w-full h-9 pl-9 pr-8 bg-slate-50 border border-slate-200 rounded-lg text-xs sm:text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 focus:bg-white transition-colors placeholder:text-slate-400"
+            className="w-full h-9 pl-9 pr-8 bg-slate-50 border border-slate-200 rounded-lg text-xs sm:text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/25 focus:border-[#1D4ED8] focus:bg-white transition-colors placeholder:text-slate-400"
           />
           {search && (
             <button
@@ -217,41 +213,8 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           )}
         </div>
 
-        {/* When there are NO quick filters, keep Filter + Reset right on Row 1 */}
-        {!hasQuickFilters && (
-          <>
-            {resetButton}
-            {filterButton}
-          </>
-        )}
-
-        {/* On Desktop (sm+), inline quick filters sit cleanly on Row 1 */}
-        {hasQuickFilters && (
-          <div className="hidden sm:flex items-center gap-2 shrink-0">
-            {quickFilters!.map((qf) => (
-              <select
-                key={qf.key}
-                value={qf.value}
-                onChange={(e) => onQuickFilterChange!(qf.key, e.target.value)}
-                aria-label={`Filter cepat ${qf.label}`}
-                className={`h-9 px-2.5 rounded-lg border text-xs font-medium transition-colors max-w-[175px] truncate cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-500/30 ${
-                  qf.value
-                    ? 'bg-blue-50 border-blue-300 text-blue-800 font-semibold'
-                    : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-white'
-                }`}
-              >
-                <option value="">Semua {qf.label}</option>
-                {qf.options.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            ))}
-            {resetButton}
-            {filterButton}
-          </div>
-        )}
+        {resetButton}
+        {filterButton}
 
         {/* Segmented View Toggle (Uniform h-9; compact w-8 icon-only tabs on mobile) */}
         {onViewModeChange && (
@@ -263,9 +226,9 @@ export const Toolbar: React.FC<ToolbarProps> = ({
             <button
               type="button"
               onClick={() => onViewModeChange('table')}
-              className={`h-full w-8 sm:w-auto sm:px-3 rounded-md text-xs font-semibold transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40 ${
+              className={`h-full w-8 sm:w-auto sm:px-3 rounded-md text-xs font-semibold transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8]/40 ${
                 viewMode === 'table'
-                  ? 'bg-white text-slate-900 shadow-xs'
+                  ? 'bg-white text-[#0D2645] border border-slate-200/80'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
               title="Tampilan Tabel"
@@ -277,9 +240,9 @@ export const Toolbar: React.FC<ToolbarProps> = ({
             <button
               type="button"
               onClick={() => onViewModeChange('card')}
-              className={`h-full w-8 sm:w-auto sm:px-3 rounded-md text-xs font-semibold transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40 ${
+              className={`h-full w-8 sm:w-auto sm:px-3 rounded-md text-xs font-semibold transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8]/40 ${
                 viewMode === 'card'
-                  ? 'bg-white text-slate-900 shadow-xs'
+                  ? 'bg-white text-[#0D2645] border border-slate-200/80'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
               title="Tampilan Kartu"
@@ -291,36 +254,6 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           </div>
         )}
       </div>
-
-      {/* Row 2 (Smartphone Only when Quick Filters exist): Clean 1-row Quick Filter + Filter + Reset */}
-      {hasQuickFilters && (
-        <div className="flex sm:hidden items-center gap-1.5">
-          <div className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto">
-            {quickFilters!.map((qf) => (
-              <select
-                key={qf.key}
-                value={qf.value}
-                onChange={(e) => onQuickFilterChange!(qf.key, e.target.value)}
-                aria-label={`Filter cepat ${qf.label}`}
-                className={`h-9 flex-1 min-w-[110px] px-2.5 rounded-lg border text-xs font-medium transition-colors truncate cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-500/30 ${
-                  qf.value
-                    ? 'bg-blue-50 border-blue-300 text-blue-800 font-semibold'
-                    : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-white'
-                }`}
-              >
-                <option value="">Semua {qf.label}</option>
-                {qf.options.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            ))}
-          </div>
-          {resetButton}
-          {filterButton}
-        </div>
-      )}
 
       {/* Row 3: Standardized Action Bar (Uniform h-9; square w-9 h-9 icon-only on smartphone) */}
       {hasActionRow && (

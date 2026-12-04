@@ -6,6 +6,7 @@ import {
   invalidateWorkspaceConfigCache,
 } from '../config/runtimeConfig';
 import type { WorkspaceConfig } from '../types';
+import { invalidateSharedSheetCache } from './redisSharedLayer';
 
 export const SHEET_CACHE_SOFT_TTL_MS = 45_000;
 export const SHEET_CACHE_STALE_MAX_MS = 600_000;
@@ -73,6 +74,7 @@ export async function invalidateServerCaches(sheetParam?: string): Promise<void>
       for (const dep of getDependentSheets(sheetParam)) {
         invalidateSheetCacheEntry(cfg.spreadsheetId, dep);
       }
+      await invalidateSharedSheetCache(cfg.spreadsheetId, [sheetParam]).catch(() => {});
     } else {
       sheetCache.clear();
       siswaIndexCache.clear();

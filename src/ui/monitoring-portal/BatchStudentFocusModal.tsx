@@ -6,7 +6,6 @@ import {
   ChevronRight,
   ClipboardCheck,
   FileCheck2,
-  Loader2,
   Lock,
   MessageSquarePlus,
   Mic,
@@ -14,7 +13,6 @@ import {
   Minus,
   Pencil,
   Plus,
-  Save,
   Sparkles,
   X,
 } from 'lucide-react';
@@ -25,6 +23,7 @@ import type {
 } from '../../core/types/schema';
 import {
   calculateEqualWeightedAverage,
+  formatRangePair,
   getPredikatFromScore,
   getPreviousEnabledStage,
   getStageValueByNumber,
@@ -34,8 +33,8 @@ import {
 import { formatNisVisual } from '../../core/utils/nisHelpers';
 import { appendVoiceTranscript } from '../../hooks/useVoiceDictation';
 import { Format0701InspectionSection } from './Format0701InspectionSection';
-import { GradeScoreEditorGrid } from './GradeScoreEditorGrid';
 import { SignaturePadInput } from './SignaturePadInput';
+import { TeacherGradeWizardModal } from './TeacherGradeWizardModal';
 import {
   CATATAN_QUICK_PRESETS,
   DEFAULT_DRAFT,
@@ -69,6 +68,15 @@ interface BatchStudentFocusModalProps {
   gradeEditDrafts: Record<string, GradeScoresDraft>;
   editingGradeByStudent: Record<string, boolean>;
   savingGradeEdit: boolean;
+  selectedDudi: any;
+  dudiPemimpin: string;
+  dudiPic: string;
+  dudiTelp: string;
+  dudiHariMulai: string;
+  dudiHariSelesai: string;
+  dudiJamMulai: string;
+  dudiJamSelesai: string;
+  onVerifiedDudiPic: (nextPic: string) => void;
   onClose: () => void;
   onChangeFocusStudent: (stuKey: string) => void;
   onToggleBatchStudent: (stuKey: string) => void;
@@ -82,7 +90,12 @@ interface BatchStudentFocusModalProps {
     base: GradeScoresDraft,
     patch: Partial<GradeScoresDraft>
   ) => void;
-  onSaveEditedGrades: (stu: any, idx: number, stuKey: string) => void;
+  onSaveEditedGrades: (
+    stu: any,
+    idx: number,
+    stuKey: string,
+    overrideScores?: GradeScoresDraft
+  ) => Promise<void> | void;
   voiceSupported: boolean;
   voiceActiveFieldId: string | null;
   voiceInterimText: string;
@@ -101,8 +114,17 @@ export const BatchStudentFocusModal: React.FC<BatchStudentFocusModalProps> = ({
   batchSelectedKeys,
   editUnlockedKeys,
   gradeEditDrafts,
-  editingGradeByStudent,
+  editingGradeByStudent: _editingGradeByStudent,
   savingGradeEdit,
+  selectedDudi,
+  dudiPemimpin,
+  dudiPic,
+  dudiTelp,
+  dudiHariMulai,
+  dudiHariSelesai,
+  dudiJamMulai,
+  dudiJamSelesai,
+  onVerifiedDudiPic,
   onClose,
   onChangeFocusStudent,
   onToggleBatchStudent,
@@ -110,8 +132,8 @@ export const BatchStudentFocusModal: React.FC<BatchStudentFocusModalProps> = ({
   onApplyStudentStandard,
   onRequestUnlockStudentEdit,
   onStartEditGrade,
-  onCancelEditGrade,
-  onUpdateGradeEditDraft,
+  onCancelEditGrade: _onCancelEditGrade,
+  onUpdateGradeEditDraft: _onUpdateGradeEditDraft,
   onSaveEditedGrades,
   voiceSupported,
   voiceActiveFieldId,
@@ -120,6 +142,7 @@ export const BatchStudentFocusModal: React.FC<BatchStudentFocusModalProps> = ({
   onToggleVoice,
 }) => {
   const [showCatatanEditor, setShowCatatanEditor] = useState(false);
+  const [gradeWizardMode, setGradeWizardMode] = useState<'initial' | 'edit' | null>(null);
 
   const currentIndex = activeStudentKey
     ? dudiStudents.findIndex((s, i) => getStudentKey(s, i) === activeStudentKey)
@@ -130,9 +153,13 @@ export const BatchStudentFocusModal: React.FC<BatchStudentFocusModalProps> = ({
     (stuKey && draftsByKey[`${stuKey}::${activeStageNum}`]) || DEFAULT_DRAFT;
 
   useEffect(() => {
-    if (!isOpen || !stuKey) return;
+    if (!isOpen || !stuKey) {
+      setGradeWizardMode(null);
+      return;
+    }
     const hasNote = Boolean(draft.catatanPerkembangan && draft.catatanPerkembangan.trim().length > 0);
     setShowCatatanEditor(hasNote || voiceActiveFieldId === `catatan_${stuKey}`);
+    setGradeWizardMode(null);
   }, [isOpen, stuKey, activeStageNum]);
 
   if (!isOpen || !stu || !stuKey) return null;
@@ -182,14 +209,6 @@ export const BatchStudentFocusModal: React.FC<BatchStudentFocusModalProps> = ({
     nilaiKompetensiTeknis: Number(stu.submittedGradeSummary?.teknis ?? 0) || 0,
     nilaiAlurBisnis: Number(stu.submittedGradeSummary?.alurBisnis ?? 0) || 0,
   };
-  const isEditingThisGrade = Boolean(editingGradeByStudent[stuKey]);
-  const rataRataEditNilai = calculateEqualWeightedAverage(
-    baseEditDraft.nilaiK3lh,
-    baseEditDraft.nilaiSoftskill,
-    baseEditDraft.nilaiKompetensiTeknis,
-    baseEditDraft.nilaiAlurBisnis
-  );
-  const predikatEditNilai = getPredikatFromScore(rataRataEditNilai);
 
   const needsWithdrawalBerkas =
     isWithdrawalStage && (!draft.jurnalStatus || !draft.sertifikatStatus);
@@ -515,7 +534,7 @@ export const BatchStudentFocusModal: React.FC<BatchStudentFocusModalProps> = ({
             </>
           )}
 
-          {/* Nilai PKL */}
+          {/* Nilai PKL (2-Step Wizard: Konfirmasi DUDI & Instruktur -> Input Nilai) */}
           {alreadyHasGrade ? (
             <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl space-y-2 text-xs text-emerald-900">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -529,11 +548,14 @@ export const BatchStudentFocusModal: React.FC<BatchStudentFocusModalProps> = ({
                       Rata-rata: {stu.submittedGradeSummary.rataRata}
                     </span>
                   ) : null}
-                  {!isEditingThisGrade && !isReadOnlyStudent && (
+                  {!isReadOnlyStudent && (
                     <button
                       type="button"
-                      onClick={() => onStartEditGrade(stu, stuKey)}
-                      className="min-h-[30px] px-2 py-1 rounded-lg bg-white border border-emerald-300 hover:bg-emerald-100 text-emerald-800 font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer"
+                      onClick={() => {
+                        onStartEditGrade(stu, stuKey);
+                        setGradeWizardMode('edit');
+                      }}
+                      className="min-h-[30px] px-2.5 py-1 rounded-lg bg-white border border-emerald-300 hover:bg-emerald-100 text-emerald-800 font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer"
                     >
                       <Pencil className="w-3 h-3" />
                       <span>Edit Nilai</span>
@@ -542,8 +564,7 @@ export const BatchStudentFocusModal: React.FC<BatchStudentFocusModalProps> = ({
                 </div>
               </div>
 
-              {!isEditingThisGrade ? (
-                stu.submittedGradeSummary?.k3lh !== null &&
+              {stu.submittedGradeSummary?.k3lh !== null &&
                 stu.submittedGradeSummary?.k3lh !== undefined && (
                   <div className="grid grid-cols-4 gap-1.5 font-mono tabular-nums text-[11px]">
                     <div className="p-1.5 bg-white/80 rounded-lg border border-emerald-200/70">
@@ -563,42 +584,7 @@ export const BatchStudentFocusModal: React.FC<BatchStudentFocusModalProps> = ({
                       <b>{stu.submittedGradeSummary.alurBisnis}</b>
                     </div>
                   </div>
-                )
-              ) : (
-                <>
-                  <GradeScoreEditorGrid
-                    variant="edit"
-                    scores={baseEditDraft}
-                    rataRata={rataRataEditNilai}
-                    predikat={predikatEditNilai}
-                    disabled={savingGradeEdit}
-                    onChange={(patch) => onUpdateGradeEditDraft(stuKey, baseEditDraft, patch)}
-                  />
-                  <div className="flex items-center justify-end gap-2">
-                    <button
-                      type="button"
-                      disabled={savingGradeEdit}
-                      onClick={() => onCancelEditGrade(stuKey)}
-                      className="min-h-[34px] px-3 py-1 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold text-xs cursor-pointer"
-                    >
-                      Batal
-                    </button>
-                    <button
-                      type="button"
-                      disabled={savingGradeEdit}
-                      onClick={() => onSaveEditedGrades(stu, currentIndex, stuKey)}
-                      className="min-h-[34px] px-3.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
-                    >
-                      {savingGradeEdit ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <Save className="w-3.5 h-3.5" />
-                      )}
-                      <span>{savingGradeEdit ? 'Menyimpan...' : 'Simpan Nilai'}</span>
-                    </button>
-                  </div>
-                </>
-              )}
+                )}
             </div>
           ) : (
             canInputGradeThisStage && (
@@ -610,7 +596,7 @@ export const BatchStudentFocusModal: React.FC<BatchStudentFocusModalProps> = ({
                       <span>Nilai Final PKL (Wajib Diisi Sebelum Penarikan) *</span>
                     </div>
                     <p className="text-[11px] text-slate-500">
-                      Siswa belum memiliki nilai di server. Lengkapi keempat komponen nilai DUDI (1–100).
+                      Konfirmasi Nama DUDI &amp; Pembimbing DUDI terlebih dahulu, lalu lengkapi keempat komponen nilai PKL (1–100).
                     </p>
                   </div>
                 ) : (
@@ -635,7 +621,10 @@ export const BatchStudentFocusModal: React.FC<BatchStudentFocusModalProps> = ({
                       <button
                         type="button"
                         disabled={isReadOnlyStudent}
-                        onClick={() => onUpdateStudentDraft(stuKey, { nilaiPklMuncul: true })}
+                        onClick={() => {
+                          onUpdateStudentDraft(stuKey, { nilaiPklMuncul: true });
+                          setGradeWizardMode('initial');
+                        }}
                         className={`min-h-[38px] px-3 py-1.5 rounded-xl border text-xs font-bold transition-all cursor-pointer disabled:opacity-50 ${
                           draft.nilaiPklMuncul === true
                             ? 'border-blue-600 bg-blue-600 text-white'
@@ -649,19 +638,61 @@ export const BatchStudentFocusModal: React.FC<BatchStudentFocusModalProps> = ({
                 )}
 
                 {showGradeInputs && (
-                  <GradeScoreEditorGrid
-                    variant="initial"
-                    scores={{
-                      nilaiK3lh: draft.nilaiK3lh,
-                      nilaiSoftskill: draft.nilaiSoftskill,
-                      nilaiKompetensiTeknis: draft.nilaiKompetensiTeknis,
-                      nilaiAlurBisnis: draft.nilaiAlurBisnis,
-                    }}
-                    rataRata={rataRataNilai}
-                    predikat={predikatNilai}
-                    disabled={isReadOnlyStudent}
-                    onChange={(patch) => onUpdateStudentDraft(stuKey, patch)}
-                  />
+                  <div className="p-2.5 rounded-xl border border-blue-200 bg-blue-50/60 space-y-2">
+                    {!needsGradeScores ? (
+                      <>
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="font-bold text-blue-950">
+                            Rata-rata: {rataRataNilai} ({predikatNilai})
+                          </span>
+                          {!isReadOnlyStudent && (
+                            <button
+                              type="button"
+                              onClick={() => setGradeWizardMode('initial')}
+                              className="px-2.5 py-1 rounded-lg bg-white border border-blue-300 hover:bg-blue-100 text-blue-700 font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Pencil className="w-3 h-3" />
+                              <span>Ubah Nilai</span>
+                            </button>
+                          )}
+                        </div>
+                        <div className="grid grid-cols-4 gap-1.5 font-mono tabular-nums text-[11px]">
+                          <div className="p-1.5 bg-white rounded-lg border border-blue-200/70">
+                            <span className="text-slate-500 block font-sans text-[10px]">K3LH</span>
+                            <b>{draft.nilaiK3lh}</b>
+                          </div>
+                          <div className="p-1.5 bg-white rounded-lg border border-blue-200/70">
+                            <span className="text-slate-500 block font-sans text-[10px]">Softskills</span>
+                            <b>{draft.nilaiSoftskill}</b>
+                          </div>
+                          <div className="p-1.5 bg-white rounded-lg border border-blue-200/70">
+                            <span className="text-slate-500 block font-sans text-[10px]">Hardskills</span>
+                            <b>{draft.nilaiKompetensiTeknis}</b>
+                          </div>
+                          <div className="p-1.5 bg-white rounded-lg border border-blue-200/70">
+                            <span className="text-slate-500 block font-sans text-[10px]">Alur Bisnis</span>
+                            <b>{draft.nilaiAlurBisnis}</b>
+                          </div>
+                        </div>
+                      </>
+                    ) : (
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold text-blue-900">
+                          Klik tombol di samping untuk verifikasi instruktur &amp; isi 4 nilai PKL.
+                        </span>
+                        {!isReadOnlyStudent && (
+                          <button
+                            type="button"
+                            onClick={() => setGradeWizardMode('initial')}
+                            className="min-h-[34px] px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Award className="w-3.5 h-3.5" />
+                            <span>Input Nilai PKL</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 )}
               </div>
             )
@@ -813,6 +844,50 @@ export const BatchStudentFocusModal: React.FC<BatchStudentFocusModalProps> = ({
           </button>
         </div>
       </div>
+
+      <TeacherGradeWizardModal
+        isOpen={Boolean(gradeWizardMode)}
+        mode={gradeWizardMode || 'initial'}
+        studentName={stu.nama}
+        studentNis={stu.nis}
+        studentKelas={stu.kelas || '-'}
+        dudiId={selectedDudi?.id || ''}
+        dudiNama={selectedDudi?.nama || '-'}
+        dudiAlamat={selectedDudi?.alamat || ''}
+        dudiPemimpin={dudiPemimpin}
+        dudiPic={dudiPic}
+        dudiTelp={dudiTelp}
+        dudiHariKerja={formatRangePair(dudiHariMulai, dudiHariSelesai)}
+        dudiJamKerja={formatRangePair(dudiJamMulai, dudiJamSelesai)}
+        initialScores={
+          gradeWizardMode === 'edit'
+            ? baseEditDraft
+            : {
+                nilaiK3lh: draft.nilaiK3lh,
+                nilaiSoftskill: draft.nilaiSoftskill,
+                nilaiKompetensiTeknis: draft.nilaiKompetensiTeknis,
+                nilaiAlurBisnis: draft.nilaiAlurBisnis,
+              }
+        }
+        saving={savingGradeEdit}
+        onClose={() => setGradeWizardMode(null)}
+        onVerifiedDudiPic={onVerifiedDudiPic}
+        onSubmitScores={async (submittedScores) => {
+          if (gradeWizardMode === 'edit') {
+            await onSaveEditedGrades(stu, currentIndex, stuKey, submittedScores);
+            setGradeWizardMode(null);
+            return;
+          }
+          onUpdateStudentDraft(stuKey, {
+            ...(isWithdrawalStage ? {} : { nilaiPklMuncul: true }),
+            nilaiK3lh: submittedScores.nilaiK3lh,
+            nilaiSoftskill: submittedScores.nilaiSoftskill,
+            nilaiKompetensiTeknis: submittedScores.nilaiKompetensiTeknis,
+            nilaiAlurBisnis: submittedScores.nilaiAlurBisnis,
+          });
+          setGradeWizardMode(null);
+        }}
+      />
     </div>
   );
 };

@@ -1,6 +1,8 @@
 import { ToastManager } from '../ToastManager';
+import { buildAdminAuthHeaders } from '../auth/LocalAccountAuthService';
 import { normalizeMonitoringStageControl } from '../firebase/WorkspaceConfigStore';
-import type { MonitoringStageControl } from '../types/schema';
+import type { MonitoringStageControl, RaportCriteriaConfig } from '../types/schema';
+import { normalizeRaportCriteria } from '../utils/raportCriteriaHelpers';
 import { normalizeGasUrl, safeFetchJson } from '../utils/safeFetchJson';
 
 export interface AcademicYearConfig {
@@ -37,6 +39,7 @@ export interface WorkspaceConfigMutableState {
   academicYears: AcademicYearConfig[];
   templates: WorkspaceTemplateConfig[];
   monitoringStageControl: MonitoringStageControl;
+  raportCriteria: RaportCriteriaConfig;
 }
 
 export interface WorkspaceConfigMutableHost {
@@ -315,18 +318,15 @@ export async function createYearlySpreadsheetWithRolloverAction(
   const toastId = ToastManager.getInstance().show(
     `Menyiapkan Database TA ${cleanYear}...`,
     'pending',
-    'Membuat Spreadsheet 12-sheet baru, menyalin master terpilih, dan menanam ARRAYFORMULA relasional...'
+    'Membuat Database Cloud Server 12-tabel baru, menyalin master terpilih, dan menanam relasi otomatis...'
   );
 
   try {
     const bearerToken = await host.resolveAuthBearerToken();
-    const headers: Record<string, string> = {
+    const headers = buildAdminAuthHeaders(bearerToken, {
       'Content-Type': 'application/json',
       Accept: 'application/json',
-    };
-    if (bearerToken) {
-      headers.Authorization = `Bearer ${bearerToken}`;
-    }
+    });
 
     const { ok, status, data: resJson } = await safeFetchJson('/api/admin/rollover-year', {
       method: 'POST',
@@ -341,7 +341,7 @@ export async function createYearlySpreadsheetWithRolloverAction(
 
     if (!ok || !resJson?.success || !resJson?.spreadsheetId) {
       throw new Error(
-        resJson?.message || `Gagal membuat Spreadsheet tahun ajaran baru (HTTP ${status}).`
+        resJson?.message || `Gagal membuat Database Cloud Server tahun ajaran baru (HTTP ${status}).`
       );
     }
 
@@ -414,7 +414,7 @@ export async function createYearlySpreadsheetWithRolloverAction(
       plantedFormulas: resJson.plantedFormulas,
     };
   } catch (err: any) {
-    const errMsg = err?.message || 'Gagal menyiapkan Spreadsheet Tahun Ajaran baru.';
+    const errMsg = err?.message || 'Gagal menyiapkan Database Cloud Server Tahun Ajaran baru.';
     ToastManager.getInstance().update(toastId, `Gagal Roll-over TA ${cleanYear}`, 'error', errMsg);
     return { success: false, error: errMsg };
   }
@@ -566,6 +566,39 @@ export async function updateMonitoringStageControlAction(
       'Gagal Menyimpan Pengaturan Tahap',
       'error',
       e?.message || 'Verifikasi SuperAdmin Google diperlukan untuk menyimpan kebijakan monitoring.'
+    );
+    return false;
+  }
+}
+
+export async function updateRaportCriteriaAction(
+  host: WorkspaceConfigMutableHost,
+  criteria: RaportCriteriaConfig
+): Promise<boolean> {
+  const toastId = ToastManager.getInstance().show(
+    'Menyimpan Kriteria Deskripsi Raport...',
+    'pending',
+    'Menyinkronkan template deskripsi nilai raport PKL ke Cloud Server...'
+  );
+
+  try {
+    const normalized = normalizeRaportCriteria(criteria);
+    host.setState({ raportCriteria: normalized });
+    await host.persistToFirestoreAndNotify();
+
+    ToastManager.getInstance().update(
+      toastId,
+      'Kriteria Deskripsi Raport Tersimpan!',
+      'success',
+      'Seluruh deskripsi otomatis pada Raport PKL kini mengikuti kriteria terbaru.'
+    );
+    return true;
+  } catch (e: any) {
+    ToastManager.getInstance().update(
+      toastId,
+      'Gagal Menyimpan Kriteria Raport',
+      'error',
+      e?.message || 'Verifikasi Administrator Pokja Hubind diperlukan untuk menyimpan kriteria raport.'
     );
     return false;
   }

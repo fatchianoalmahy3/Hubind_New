@@ -6,7 +6,7 @@ import { normalizeMonitoringStageControl } from './firebase/WorkspaceConfigStore
 import { normalizeStr } from './utils/rowFieldHelpers';
 import { stripNisSymbols } from './utils/nisHelpers';
 import { IndexedDbSheetCache } from './cache/IndexedDbSheetCache';
-import { safeFetchJson } from './utils/safeFetchJson';
+import { isTimeoutError, safeFetchJson } from './utils/safeFetchJson';
 import {
   callPublicEndpoint,
   clearDirectSheetCache,
@@ -25,13 +25,19 @@ import {
   directFetchPetugasList,
   directLookupStudentByNis,
   directSaveDudiContactVerification,
+  directSearchCertificateVerification,
   directSubmitApplication,
   directSubmitDeliveryValidation,
   directSubmitMonitoring,
   directSubmitMonitoringBatch,
   directUpdateMonitoringGrades,
+  directVerifyDigitalRaport,
   directVerifyPetugasPin,
 } from './portal/portalGasFallback';
+import type {
+  CertificateSearchMatch,
+  DigitalRaportVerificationData,
+} from './portal/portalRaportVerification';
 import { portalDocumentClient } from './portal/portalDocumentClient';
 
 export const PublicPortalClient = {
@@ -102,6 +108,40 @@ export const PublicPortalClient = {
     );
   },
 
+  async verifyDigitalRaport(params: { nis?: string; id?: string }): Promise<{
+    success: boolean;
+    found: boolean;
+    message?: string;
+    data?: DigitalRaportVerificationData;
+  }> {
+    const qs = new URLSearchParams();
+    if (params.nis) qs.set('nis', params.nis.trim());
+    if (params.id) qs.set('id', params.id.trim());
+    return callPublicEndpoint(
+      () =>
+        safeFetchJson(`/api/public/verify-raport?${qs.toString()}`, {
+          cache: 'no-store',
+        }),
+      () => directVerifyDigitalRaport(params)
+    );
+  },
+
+  async searchCertificateVerification(query: string): Promise<{
+    success: boolean;
+    total: number;
+    results: CertificateSearchMatch[];
+    message?: string;
+  }> {
+    const cleanQ = query.trim();
+    return callPublicEndpoint(
+      () =>
+        safeFetchJson(`/api/public/verify-certificate-search?q=${encodeURIComponent(cleanQ)}`, {
+          cache: 'no-store',
+        }),
+      () => directSearchCertificateVerification(cleanQ)
+    );
+  },
+
   async submitApplication(payload: any): Promise<{
     success: boolean;
     verifiedInSpreadsheet?: boolean;
@@ -111,10 +151,25 @@ export const PublicPortalClient = {
     message: string;
     application: any;
   }> {
+    const jurPrefix =
+      String(payload?.jurusan || 'PKL')
+        .replace(/[^A-Za-z0-9]/g, '')
+        .slice(0, 3)
+        .toUpperCase() || 'PKL';
+    const requestPayload = payload?.client_request_id
+      ? payload
+      : {
+          ...payload,
+          client_request_id: `REQ-${new Date().getFullYear()}-${jurPrefix}-${Date.now()
+            .toString(36)
+            .toUpperCase()
+            .slice(-4)}${Math.floor(10 + Math.random() * 89)}`,
+        };
+
     const toastId = ToastManager.getInstance().show(
       'Menyimpan Pengajuan ke Cloud Server...',
       'pending',
-      `Mengirim data pengajuan PKL ${payload?.nama || ''} ke Cloud Server`
+      `Mengirim data pengajuan PKL ${requestPayload?.nama || ''} ke Cloud Server`
     );
 
     try {
@@ -122,10 +177,21 @@ export const PublicPortalClient = {
         () =>
           safeFetchJson('/api/public/submit-application', {
             method: 'POST',
+            timeoutMs: 31_000,
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload),
+            body: JSON.stringify(requestPayload),
           }),
-        () => directSubmitApplication(payload)
+        () => directSubmitApplication(requestPayload),
+        {
+          onQueueRetry: (attempt, maxRetries) => {
+            ToastManager.getInstance().update(
+              toastId,
+              'Antrean Cloud Server Padat...',
+              'pending',
+              `Mencoba ulang otomatis (${attempt}/${maxRetries}) agar pengajuan ${requestPayload?.nama || ''} tersimpan aman.`
+            );
+          },
+        }
       );
 
       const isVerified = Boolean(result?.success) && result?.verifiedInSpreadsheet !== false;
@@ -198,21 +264,27 @@ export const PublicPortalClient = {
     dudi_id: string;
     nama_dudi: string;
     alamat_dudi?: string;
-    nama_pemimpin: string;
+    nama_pemimpin?: string;
     nama_pic: string;
-    no_telp_dudi: string;
+    no_telp_dudi?: string;
     hari_kerja?: string;
     jam_kerja?: string;
     spelling_confirmed: boolean;
+    pic_only?: boolean;
   }): Promise<{
     success: boolean;
     message: string;
     dudiContact: { namaPemimpin: string; pic: string; kontak: string; hariKerja?: string; jamKerja?: string };
   }> {
+    const picOnly = payload.pic_only === true;
     const inputPemimpin = String(payload.nama_pemimpin || '').trim();
     const inputPic = String(payload.nama_pic || '').trim();
     const inputTelp = String(payload.no_telp_dudi || '').trim();
-    if (
+    if (picOnly) {
+      if (!inputPic || inputPic === '-') {
+        throw new Error('Nama Pembimbing / Instruktur DUDI wajib diisi.');
+      }
+    } else if (
       !inputPemimpin ||
       inputPemimpin === '-' ||
       !inputPic ||
@@ -228,9 +300,9 @@ export const PublicPortalClient = {
     }
 
     const toastId = ToastManager.getInstance().show(
-      'Menyimpan Data Pimpinan & Kontak DUDI...',
+      picOnly ? 'Mengonfirmasi Pembimbing DUDI...' : 'Menyimpan Data Pimpinan & Kontak DUDI...',
       'pending',
-      `Menyinkronkan kontak resmi ${payload.nama_dudi} ke Database Cloud Server`
+      `Menyinkronkan data ${payload.nama_dudi} ke Database Cloud Server`
     );
 
     try {
@@ -241,7 +313,17 @@ export const PublicPortalClient = {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
           }),
-        () => directSaveDudiContactVerification(payload)
+        () => directSaveDudiContactVerification(payload),
+        {
+          onQueueRetry: (attempt, maxRetries) => {
+            ToastManager.getInstance().update(
+              toastId,
+              'Antrean Cloud Server Padat...',
+              'pending',
+              `Mencoba ulang otomatis (${attempt}/${maxRetries}) menyimpan data ${payload.nama_dudi}`
+            );
+          },
+        }
       );
 
       GoogleSheetClient.getInstance().invalidateClientSheetCache('Master_DUDI');
@@ -249,9 +331,11 @@ export const PublicPortalClient = {
       invalidatePublicTeacherCaches(false);
       ToastManager.getInstance().update(
         toastId,
-        'Data Kontak DUDI Tersimpan!',
+        picOnly ? 'Pembimbing DUDI Terkonfirmasi!' : 'Data Kontak DUDI Tersimpan!',
         'success',
-        `${payload.nama_dudi} · Pimpinan: ${inputPemimpin}`
+        picOnly
+          ? `${payload.nama_dudi} · Pembimbing: ${inputPic}`
+          : `${payload.nama_dudi} · Pimpinan: ${inputPemimpin}`
       );
       return res;
     } catch (err: any) {
@@ -428,10 +512,21 @@ export const PublicPortalClient = {
         () =>
           safeFetchJson('/api/public/submit-monitoring', {
             method: 'POST',
+            timeoutMs: 31_000,
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
           }),
-        () => directSubmitMonitoring(payload)
+        () => directSubmitMonitoring(payload),
+        {
+          onQueueRetry: (attempt, maxRetries) => {
+            ToastManager.getInstance().update(
+              toastId,
+              'Antrean Cloud Server Padat...',
+              'pending',
+              `Mencoba ulang otomatis (${attempt}/${maxRetries}) untuk ${payload?.nama_siswa || 'Siswa'}`
+            );
+          },
+        }
       );
 
       const verifiedFlag: boolean | undefined = res?.verifiedInSpreadsheet;
@@ -481,6 +576,15 @@ export const PublicPortalClient = {
 
       return res;
     } catch (err: any) {
+      if (isTimeoutError(err)) {
+        GoogleSheetClient.getInstance().invalidateClientSheetCache('Monitoring_5_Tahap');
+        GoogleSheetClient.getInstance().invalidateClientSheetCache('data_plotting');
+        invalidatePublicTeacherCaches();
+        const timeoutMsg =
+          'Koneksi melebihi batas waktu saat menunggu konfirmasi akhir. Data kemungkinan sudah masuk ke server—periksa daftar siswa atau segarkan sebelum mengirim ulang.';
+        ToastManager.getInstance().update(toastId, 'Konfirmasi Server Tertunda', 'info', timeoutMsg);
+        throw new Error(timeoutMsg);
+      }
       ToastManager.getInstance().update(
         toastId,
         'Gagal Menyimpan Monitoring',
@@ -555,10 +659,21 @@ export const PublicPortalClient = {
         () =>
           safeFetchJson('/api/public/submit-monitoring-batch', {
             method: 'POST',
+            timeoutMs: 31_000,
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
           }),
-        () => directSubmitMonitoringBatch(payload)
+        () => directSubmitMonitoringBatch(payload),
+        {
+          onQueueRetry: (attempt, maxRetries) => {
+            ToastManager.getInstance().update(
+              toastId,
+              'Antrean Cloud Server Padat...',
+              'pending',
+              `Mencoba ulang otomatis (${attempt}/${maxRetries}) untuk ${studentCount} siswa (${payload?.nama_dudi || 'DUDI'})`
+            );
+          },
+        }
       );
 
       const verifiedFlag: boolean | undefined = res?.verifiedInSpreadsheet;
@@ -608,6 +723,15 @@ export const PublicPortalClient = {
 
       return res;
     } catch (err: any) {
+      if (isTimeoutError(err)) {
+        GoogleSheetClient.getInstance().invalidateClientSheetCache('Monitoring_5_Tahap');
+        GoogleSheetClient.getInstance().invalidateClientSheetCache('data_plotting');
+        invalidatePublicTeacherCaches();
+        const timeoutMsg =
+          'Koneksi melebihi batas waktu saat menunggu konfirmasi akhir. Data batch kemungkinan sudah tersimpan di server—segarkan data siswa untuk memastikan sebelum mengirim ulang.';
+        ToastManager.getInstance().update(toastId, 'Konfirmasi Server Tertunda', 'info', timeoutMsg);
+        throw new Error(timeoutMsg);
+      }
       ToastManager.getInstance().update(
         toastId,
         'Gagal Menyimpan Batch Monitoring',
@@ -657,10 +781,21 @@ export const PublicPortalClient = {
         () =>
           safeFetchJson('/api/public/submit-delivery', {
             method: 'POST',
+            timeoutMs: 31_000,
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
           }),
-        () => directSubmitDeliveryValidation(payload)
+        () => directSubmitDeliveryValidation(payload),
+        {
+          onQueueRetry: (attempt, maxRetries) => {
+            ToastManager.getInstance().update(
+              toastId,
+              'Antrean Cloud Server Padat...',
+              'pending',
+              `Mencoba ulang otomatis (${attempt}/${maxRetries}) menyimpan pengantaran ${payload?.nama_dudi || 'DUDI'}`
+            );
+          },
+        }
       );
 
       const verifiedFlag: boolean | undefined = res?.verifiedInSpreadsheet;
@@ -694,6 +829,14 @@ export const PublicPortalClient = {
 
       return res;
     } catch (err: any) {
+      if (isTimeoutError(err)) {
+        GoogleSheetClient.getInstance().invalidateClientSheetCache('Monitoring_5_Tahap');
+        invalidatePublicTeacherCaches();
+        const timeoutMsg =
+          'Koneksi melebihi batas waktu saat menunggu konfirmasi akhir. Data pengantaran kemungkinan sudah tersimpan di server—segarkan untuk memeriksa sebelum mengirim ulang.';
+        ToastManager.getInstance().update(toastId, 'Konfirmasi Server Tertunda', 'info', timeoutMsg);
+        throw new Error(timeoutMsg);
+      }
       ToastManager.getInstance().update(
         toastId,
         'Gagal Menyimpan Pengantaran',
@@ -749,10 +892,21 @@ export const PublicPortalClient = {
         () =>
           safeFetchJson('/api/public/update-grades', {
             method: 'POST',
+            timeoutMs: 31_000,
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
           }),
-        () => directUpdateMonitoringGrades(payload)
+        () => directUpdateMonitoringGrades(payload),
+        {
+          onQueueRetry: (attempt, maxRetries) => {
+            ToastManager.getInstance().update(
+              toastId,
+              'Antrean Cloud Server Padat...',
+              'pending',
+              `Mencoba ulang otomatis (${attempt}/${maxRetries}) memperbarui nilai ${payload.nama_siswa}`
+            );
+          },
+        }
       );
 
       if (res?.success) {
@@ -787,6 +941,15 @@ export const PublicPortalClient = {
 
       return res;
     } catch (err: any) {
+      if (isTimeoutError(err)) {
+        GoogleSheetClient.getInstance().invalidateClientSheetCache('Monitoring_5_Tahap');
+        GoogleSheetClient.getInstance().invalidateClientSheetCache('data_plotting');
+        invalidatePublicTeacherCaches();
+        const timeoutMsg =
+          'Koneksi melebihi batas waktu saat menunggu konfirmasi akhir. Nilai kemungkinan sudah tersimpan di server—segarkan daftar siswa untuk memastikan sebelum mengirim ulang.';
+        ToastManager.getInstance().update(toastId, 'Konfirmasi Nilai Tertunda', 'info', timeoutMsg);
+        throw new Error(timeoutMsg);
+      }
       ToastManager.getInstance().update(
         toastId,
         'Gagal Memperbarui Nilai',

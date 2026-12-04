@@ -1,7 +1,9 @@
 export {
   directFetchDudiList,
   directLookupStudentByNis,
+  directSearchCertificateVerification,
   directSubmitApplication,
+  directVerifyDigitalRaport,
 } from './portalStudentFallback';
 
 export {

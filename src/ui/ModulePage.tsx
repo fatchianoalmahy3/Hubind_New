@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Plus, RefreshCw, ShieldCheck } from 'lucide-react';
 import type { AdminSessionUser } from '../core/auth/LocalAccountAuthService';
 import { FilterState, ModuleMetadata } from '../core/types/metadata';
 import { BaseRepository } from '../core/BaseRepository';
+import { GoogleSheetClient } from '../core/GoogleSheetClient';
 import { useDataGrid } from '../hooks/useDataGrid';
 import { useDataAudit } from '../hooks/useDataAudit';
 import { useKakomliScope } from '../hooks/useKakomliScope';
@@ -18,6 +19,7 @@ import {
 import { ToastManager } from '../core/ToastManager';
 import { StatCards } from './StatCards';
 import { Toolbar } from './Toolbar';
+import { ColumnPickerOption, ColumnPickerPopover } from './ColumnPickerPopover';
 import { AppButton, PageHeader } from './shared';
 import { DynamicDataGrid } from './DynamicDataGrid';
 import { DynamicFormModal } from './DynamicFormModal';
@@ -47,6 +49,7 @@ import { useModuleBulkActions } from './module-page/useModuleBulkActions';
 import { useModuleToolbarConfig } from './module-page/useModuleToolbarConfig';
 
 const VIEW_MODE_PREF_KEY = 'hubin_pref_view_mode';
+const COLUMN_PREF_KEY_PREFIX = 'hubin_cols_';
 
 function resolveInitialViewMode(): 'table' | 'card' {
   if (typeof window === 'undefined') return 'table';
@@ -56,6 +59,27 @@ function resolveInitialViewMode(): 'table' | 'card' {
     return window.innerWidth >= 768 ? 'table' : 'card';
   } catch {
     return 'table';
+  }
+}
+
+function readSavedColumnKeys(
+  moduleId: string,
+  selectableColumns: ColumnPickerOption[],
+  defaultKeys: string[]
+): string[] {
+  if (typeof window === 'undefined' || selectableColumns.length === 0) {
+    return defaultKeys;
+  }
+  try {
+    const raw = window.localStorage.getItem(`${COLUMN_PREF_KEY_PREFIX}${moduleId}`);
+    if (!raw) return defaultKeys;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return defaultKeys;
+    const validSet = new Set(selectableColumns.map((c) => c.key));
+    const filtered = parsed.filter((k): k is string => typeof k === 'string' && validSet.has(k));
+    return filtered.length > 0 ? filtered : defaultKeys;
+  } catch {
+    return defaultKeys;
   }
 }
 
@@ -81,6 +105,7 @@ interface ModulePageProps<T extends { id: string }> {
   onOpenGas?: () => void;
   onOpenSheetConfig?: () => void;
   onOpenMonitoringBundle?: () => void;
+  onOpenRaportCriteria?: () => void;
 }
 
 export function ModulePage<T extends { id: string }>({
@@ -97,6 +122,7 @@ export function ModulePage<T extends { id: string }>({
   onOpenGas,
   onOpenSheetConfig,
   onOpenMonitoringBundle,
+  onOpenRaportCriteria,
 }: ModulePageProps<T>) {
   const moduleEntry = getModuleEntry(metadata.id);
   const features = metadata.features || {};
@@ -115,7 +141,6 @@ export function ModulePage<T extends { id: string }>({
     unfilteredData,
     total,
     loading,
-    revalidating,
     loadError,
     page,
     pageSize,
@@ -151,6 +176,59 @@ export function ModulePage<T extends { id: string }>({
   const [isBulkModalOpen, setIsBulkModalOpen] = useState(false);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [viewMode, setViewModeState] = useState<'table' | 'card'>(resolveInitialViewMode);
+
+  const selectableColumns = useMemo<ColumnPickerOption[]>(
+    () =>
+      metadata.fields
+        .filter((f) => f.key !== 'ttdSiswa' && (!f.hiddenInForm || f.isTableColumn))
+        .map((f) => ({
+          key: String(f.key),
+          label: f.label,
+          isDefault: Boolean(f.isTableColumn),
+        })),
+    [metadata.fields]
+  );
+
+  const defaultColumnKeys = useMemo(
+    () => selectableColumns.filter((c) => c.isDefault).map((c) => c.key),
+    [selectableColumns]
+  );
+
+  const [visibleColumnKeys, setVisibleColumnKeys] = useState<string[]>(() =>
+    readSavedColumnKeys(metadata.id, selectableColumns, defaultColumnKeys)
+  );
+
+  useEffect(() => {
+    setVisibleColumnKeys(readSavedColumnKeys(metadata.id, selectableColumns, defaultColumnKeys));
+  }, [metadata.id, selectableColumns, defaultColumnKeys]);
+
+  const handleChangeVisibleColumns = useCallback(
+    (nextKeys: string[]) => {
+      setVisibleColumnKeys(nextKeys);
+      if (typeof window !== 'undefined') {
+        try {
+          window.localStorage.setItem(
+            `${COLUMN_PREF_KEY_PREFIX}${metadata.id}`,
+            JSON.stringify(nextKeys)
+          );
+        } catch {
+          // ignore storage quota errors
+        }
+      }
+    },
+    [metadata.id]
+  );
+
+  const handleResetDefaultColumns = useCallback(() => {
+    setVisibleColumnKeys(defaultColumnKeys);
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.removeItem(`${COLUMN_PREF_KEY_PREFIX}${metadata.id}`);
+      } catch {
+        // ignore storage errors
+      }
+    }
+  }, [defaultColumnKeys, metadata.id]);
 
   const handleViewModeChange = (mode: 'table' | 'card') => {
     setViewModeState(mode);
@@ -274,6 +352,7 @@ export function ModulePage<T extends { id: string }>({
       metadata.id,
       values
     );
+    let gradeSyncedToMonitoring = false;
     if (shouldSyncSertifikatGrades) {
       try {
         await SertifikatService.getInstance().syncGradesViaMonitoring(
@@ -281,6 +360,7 @@ export function ModulePage<T extends { id: string }>({
           extractGradeSyncScores(nextValues),
           { silentToast: true }
         );
+        gradeSyncedToMonitoring = true;
       } catch (err: any) {
         ToastManager.getInstance().show(
           'Gagal Menyinkronkan Nilai ke Cloud Server',
@@ -290,10 +370,25 @@ export function ModulePage<T extends { id: string }>({
         throw err;
       }
     }
-    if (features.autoSyncMasterKelas) {
-      await ensureMasterKelasExists([nextValues]);
+
+    let created: T;
+    try {
+      if (features.autoSyncMasterKelas) {
+        await ensureMasterKelasExists([nextValues]);
+      }
+      created = await repository.create(nextValues);
+    } catch (err: any) {
+      if (gradeSyncedToMonitoring) {
+        GoogleSheetClient.getInstance().invalidateClientSheetCache('data_plotting');
+        void refresh(true);
+        const detail = err?.message || 'Koneksi ke tabel Penempatan terganggu.';
+        const partialMsg = `Nilai PKL sudah tersimpan di Monitoring, namun data blangko/raport di Penempatan belum selesai disimpan (${detail}). Segarkan halaman lalu periksa kembali data blangko.`;
+        ToastManager.getInstance().show('Nilai Tersimpan, Blangko Perlu Diperiksa', 'info', partialMsg);
+        throw new Error(partialMsg);
+      }
+      throw err;
     }
-    const created = await repository.create(nextValues);
+
     setPage(1);
     const nextName = String(
       (created as any)?.nama ||
@@ -324,6 +419,7 @@ export function ModulePage<T extends { id: string }>({
       prevRow
     );
 
+    let gradeSyncedToMonitoring = false;
     if (shouldSyncSertifikatGrades) {
       try {
         await SertifikatService.getInstance().syncGradesViaMonitoring(
@@ -331,6 +427,7 @@ export function ModulePage<T extends { id: string }>({
           extractGradeSyncScores(nextValues),
           { silentToast: true }
         );
+        gradeSyncedToMonitoring = true;
       } catch (err: any) {
         ToastManager.getInstance().show(
           'Gagal Menyinkronkan Nilai ke Cloud Server',
@@ -340,10 +437,25 @@ export function ModulePage<T extends { id: string }>({
         throw err;
       }
     }
-    if (features.autoSyncMasterKelas) {
-      await ensureMasterKelasExists([nextValues]);
+
+    let updated: T | null;
+    try {
+      if (features.autoSyncMasterKelas) {
+        await ensureMasterKelasExists([nextValues]);
+      }
+      updated = await repository.update(targetId, nextValues);
+    } catch (err: any) {
+      if (gradeSyncedToMonitoring) {
+        GoogleSheetClient.getInstance().invalidateClientSheetCache('data_plotting');
+        void refresh(true);
+        const detail = err?.message || 'Koneksi ke tabel Penempatan terganggu.';
+        const partialMsg = `Nilai PKL sudah tersimpan di Monitoring, namun pembaruan metadata blangko/raport di Penempatan belum selesai (${detail}). Segarkan data untuk memastikan tanpa perlu input ulang nilai.`;
+        ToastManager.getInstance().show('Nilai Tersimpan, Blangko Perlu Diperiksa', 'info', partialMsg);
+        throw new Error(partialMsg);
+      }
+      throw err;
     }
-    const updated = await repository.update(targetId, nextValues);
+
     setEditingRow(null);
     const nextName = String(
       (updated as any)?.nama ||
@@ -443,6 +555,7 @@ export function ModulePage<T extends { id: string }>({
     onOpenDocsForStudent,
     onOpenSimulator,
     onOpenGas,
+    onOpenRaportCriteria,
     onOpenAddModal: handleOpenAddModal,
   });
 
@@ -508,9 +621,10 @@ export function ModulePage<T extends { id: string }>({
         searchPlaceholder={toolbarConfig.searchPlaceholder}
         activeFilterCount={activeFilterCount}
         onOpenFilterModal={() => setIsFilterModalOpen(true)}
-        quickFilters={toolbarConfig.quickFilters}
-        onQuickFilterChange={toolbarConfig.handleQuickFilterChange}
-        onResetAllFilters={resetFilter}
+        onResetAllFilters={() => {
+          resetFilter();
+          if (search) handleSearch('');
+        }}
         hasActiveSearchOrFilter={activeFilterCount > 0 || search.trim() !== ''}
         leftActions={toolbarConfig.leftActions}
         rightActions={toolbarConfig.rightActions}
@@ -518,14 +632,23 @@ export function ModulePage<T extends { id: string }>({
         primaryAction={toolbarConfig.primaryAction}
         viewMode={viewMode}
         onViewModeChange={handleViewModeChange}
+        extraRightSlot={
+          <ColumnPickerPopover
+            columns={selectableColumns}
+            visibleKeys={visibleColumnKeys}
+            onChangeVisibleKeys={handleChangeVisibleColumns}
+            onResetDefault={handleResetDefaultColumns}
+          />
+        }
       />
 
       <DynamicDataGrid
         fields={metadata.fields}
+        visibleColumnKeys={visibleColumnKeys}
         data={data}
         total={total}
         loading={loading}
-        revalidating={revalidating || syncing || syncingRelations}
+        revalidating={syncing || syncingRelations}
         page={page}
         pageSize={pageSize}
         onPageChange={setPage}
@@ -613,6 +736,7 @@ export function ModulePage<T extends { id: string }>({
         isOpen={isFilterModalOpen}
         onClose={() => setIsFilterModalOpen(false)}
         fields={metadata.fields}
+        data={unfilteredData}
         currentFilter={filter}
         onApplyFilter={handleFilterChange}
         onResetFilter={resetFilter}

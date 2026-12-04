@@ -1,7 +1,10 @@
 // @ts-nocheck
 
 // server.ts
+import dns from "dns";
 import express from "express";
+import http from "http";
+import net from "net";
 import path2 from "path";
 
 // server/config/runtimeConfig.ts
@@ -25,9 +28,352 @@ var DEFAULT_MONITORING_STAGE_CONTROL = {
   unlockedStages: [1, 2, 3, 4, 5, 6, 7, 8],
   lockedReason: "",
   requireIssuedLetter: true,
+  requireStudentSignature: false,
   gradeStage: 5,
   perJurusan: {}
 };
+var DEFAULT_RAPORT_CRITERIA = {
+  tp1: {
+    title: "Menerapkan soft skills yang dibutuhkan dalam dunia kerja (tempat PKL)",
+    sb: "Sangat baik dalam menerapkan etika kerja, kedisiplinan, komunikasi profesional, inisiatif tinggi, serta kolaborasi tim di {dudi} ({jurusan}).",
+    bsh: "Sudah baik dan mampu menerapkan etika kerja, kedisiplinan, tanggung jawab, serta kerja sama tim selama melaksanakan PKL di {dudi}.",
+    mb: "Cukup mampu menerapkan sikap kerja, kedisiplinan, dan komunikasi di lingkungan kerja {dudi}, namun masih perlu meningkatkan konsistensi inisiatif.",
+    bb: "Perlu bimbingan intensif dalam penerapan disiplin waktu, etika komunikasi, dan tanggung jawab soft skills di lingkungan dunia kerja."
+  },
+  tp2: {
+    title: "Menerapkan norma, POS dan K3LH yang ada pada dunia kerja (tempat PKL)",
+    sb: "Sangat baik dan konsisten mematuhi seluruh norma kerja, Prosedur Operasional Standar (POS), serta prosedur Keselamatan dan Kesehatan Kerja (K3LH) bidang {jurusan}.",
+    bsh: "Baik dalam mematuhi tata tertib, Prosedur Operasional Standar (POS), penggunaan APD, dan penerapan K3LH di lingkungan kerja {dudi}.",
+    mb: "Cukup memahami dan mematuhi POS serta prinsip K3LH di tempat PKL, namun masih memerlukan pengawasan berkala.",
+    bb: "Perlu pendampingan ketat dalam memahami dan menerapkan Prosedur Operasional Standar (POS) serta keselamatan kerja (K3LH)."
+  },
+  tp3: {
+    title: "Menerapkan kompetensi teknis yang sudah dipelajari di sekolah dan atau baru dipelajari pada dunia kerja (tempat PKL)",
+    sb: "Sangat kompeten dan terampil menerapkan serta mengembangkan kompetensi teknis keahlian {jurusan} secara mandiri dan presisi sesuai standar industri di {dudi}.",
+    bsh: "Mampu menerapkan kompetensi teknis keahlian {jurusan} dengan baik serta cepat beradaptasi terhadap perangkat dan proses kerja baru di {dudi}.",
+    mb: "Cukup mampu melaksanakan tugas teknis keahlian {jurusan} dengan arahan instruktur, namun masih perlu latihan untuk meningkatkan ketelitian.",
+    bb: "Perlu bimbingan teknis berkelanjutan dalam menguasai keterampilan dasar dan praktik kerja kompetensi keahlian {jurusan}."
+  },
+  tp4: {
+    title: "Memahami alur bisnis dunia kerja tempat PKL",
+    sb: "Sangat memahami alur proses bisnis, manajemen pelayanan/produksi, standar mutu, serta budaya industri pada bidang {jurusan} di {dudi}.",
+    bsh: "Mampu memahami alur kerja, struktur layanan, dan tahapan operasional bisnis yang berjalan di {dudi} secara baik.",
+    mb: "Cukup memahami gambaran umum alur operasional dan aktivitas usaha di {dudi}, namun perlu memperdalam keterkaitan antar unit kerja.",
+    bb: "Perlu pembekalan dan pengenalan lebih lanjut mengenai alur kerja, proses bisnis, dan standar layanan dunia kerja."
+  },
+  catatanTemplate: "Peserta didik telah menyelesaikan Praktik Kerja Lapangan (PKL) Kompetensi Keahlian {jurusan} di {dudi} dengan capaian predikat {predikat} (rata-rata {rata_rata}).",
+  perJurusan: {}
+};
+
+// src/core/utils/dateHelpers.ts
+var INDONESIAN_MONTH_MAP = {
+  januari: 1,
+  jan: 1,
+  februari: 2,
+  feb: 2,
+  pebruari: 2,
+  maret: 3,
+  mar: 3,
+  april: 4,
+  apr: 4,
+  mei: 5,
+  may: 5,
+  juni: 6,
+  jun: 6,
+  juli: 7,
+  jul: 7,
+  agustus: 8,
+  agu: 8,
+  agt: 8,
+  aug: 8,
+  september: 9,
+  sep: 9,
+  sept: 9,
+  oktober: 10,
+  okt: 10,
+  oct: 10,
+  november: 11,
+  nov: 11,
+  desember: 12,
+  des: 12,
+  dec: 12
+};
+function pad2(n) {
+  return String(n).padStart(2, "0");
+}
+function isValidYmd(year, month, day) {
+  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) return false;
+  if (year < 1900 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const d = new Date(Date.UTC(year, month - 1, day));
+  return d.getUTCFullYear() === year && d.getUTCMonth() === month - 1 && d.getUTCDate() === day;
+}
+var WIB_CALENDAR_FORMATTER = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Asia/Jakarta",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hour12: false
+});
+function getWibCalendarParts(date = /* @__PURE__ */ new Date()) {
+  const parts = WIB_CALENDAR_FORMATTER.formatToParts(date);
+  let year = 0;
+  let month = 0;
+  let day = 0;
+  let hour = "00";
+  let minute = "00";
+  let second = "00";
+  for (let i = 0; i < parts.length; i += 1) {
+    const p = parts[i];
+    if (p.type === "year") year = Number(p.value);
+    else if (p.type === "month") month = Number(p.value);
+    else if (p.type === "day") day = Number(p.value);
+    else if (p.type === "hour") hour = p.value;
+    else if (p.type === "minute") minute = p.value;
+    else if (p.type === "second") second = p.value;
+  }
+  return { year, month, day, hour, minute, second };
+}
+function getTodayWibIsoDate() {
+  const p = getWibCalendarParts(/* @__PURE__ */ new Date());
+  return `${p.year}-${pad2(p.month)}-${pad2(p.day)}`;
+}
+function getTodayWibDateTime() {
+  const p = getWibCalendarParts(/* @__PURE__ */ new Date());
+  return `${p.year}-${pad2(p.month)}-${pad2(p.day)} ${p.hour}:${p.minute}:${p.second}`;
+}
+function isIsoTimestampString(val) {
+  if (typeof val !== "string") return false;
+  return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/i.test(
+    val.trim()
+  );
+}
+function normalizeToIsoDate(val) {
+  if (val === void 0 || val === null) return "";
+  if (val instanceof Date) {
+    if (Number.isNaN(val.getTime())) return "";
+    const p = getWibCalendarParts(val);
+    return `${p.year}-${pad2(p.month)}-${pad2(p.day)}`;
+  }
+  if (typeof val === "number" && Number.isFinite(val)) {
+    if (val > 2e4 && val < 9e4) {
+      const utcMs = Date.UTC(1899, 11, 30) + Math.round(val) * 864e5;
+      const d = new Date(utcMs);
+      return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`;
+    }
+    return "";
+  }
+  const raw = String(val).trim();
+  if (!raw || raw === "-" || raw.toLowerCase() === "invalid date") return "";
+  const ymdMatch = raw.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:\s+\d{1,2}:\d{2}(?::\d{2})?)?$/);
+  if (ymdMatch) {
+    const y = Number(ymdMatch[1]);
+    const m = Number(ymdMatch[2]);
+    const d = Number(ymdMatch[3]);
+    if (isValidYmd(y, m, d)) {
+      return `${y}-${pad2(m)}-${pad2(d)}`;
+    }
+  }
+  if (isIsoTimestampString(raw)) {
+    const parsed = new Date(raw);
+    if (!Number.isNaN(parsed.getTime())) {
+      const p = getWibCalendarParts(parsed);
+      return `${p.year}-${pad2(p.month)}-${pad2(p.day)}`;
+    }
+  }
+  const dmyMatch = raw.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+  if (dmyMatch) {
+    const d = Number(dmyMatch[1]);
+    const m = Number(dmyMatch[2]);
+    const y = Number(dmyMatch[3]);
+    if (isValidYmd(y, m, d)) {
+      return `${y}-${pad2(m)}-${pad2(d)}`;
+    }
+  }
+  const idTextMatch = raw.match(/^(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})$/);
+  if (idTextMatch) {
+    const d = Number(idTextMatch[1]);
+    const m = INDONESIAN_MONTH_MAP[idTextMatch[2].toLowerCase()];
+    const y = Number(idTextMatch[3]);
+    if (m && isValidYmd(y, m, d)) {
+      return `${y}-${pad2(m)}-${pad2(d)}`;
+    }
+  }
+  const numericOnly = /^\d+$/.test(raw);
+  if (numericOnly) {
+    const num = Number(raw);
+    if (num > 2e4 && num < 9e4) {
+      return normalizeToIsoDate(num);
+    }
+    return "";
+  }
+  return "";
+}
+
+// src/core/utils/autoIdHelpers.ts
+var JURUSAN_CODE_MAP = {
+  "desain komunikasi visual": "DKV",
+  "rekayasa perangkat lunak": "RPL",
+  "teknik alat berat": "TAB",
+  "teknik bodi kendaraan ringan": "TBKR",
+  "teknik kendaraan ringan": "TKR",
+  "teknik komputer dan jaringan": "TKJ",
+  "teknik pemesinan": "TPM",
+  "teknik pengelasan": "TPL",
+  "teknik sepeda motor": "TSM"
+};
+var CODE_TO_JURUSAN_NAME = {
+  DKV: "Desain Komunikasi Visual",
+  RPL: "Rekayasa Perangkat Lunak",
+  TAB: "Teknik Alat Berat",
+  TBKR: "Teknik Bodi Kendaraan Ringan",
+  TKR: "Teknik Kendaraan Ringan",
+  TKJ: "Teknik Komputer dan Jaringan",
+  TPM: "Teknik Pemesinan",
+  TPL: "Teknik Pengelasan",
+  TSM: "Teknik Sepeda Motor"
+};
+function resolveJurusanDisplayName(raw) {
+  const trimmed = String(raw ?? "").trim();
+  if (!trimmed) return "";
+  const upper = trimmed.toUpperCase();
+  if (CODE_TO_JURUSAN_NAME[upper]) {
+    return CODE_TO_JURUSAN_NAME[upper];
+  }
+  const lower = trimmed.toLowerCase().replace(/\s+/g, " ");
+  if (JURUSAN_CODE_MAP[lower]) {
+    return CODE_TO_JURUSAN_NAME[JURUSAN_CODE_MAP[lower]] || trimmed;
+  }
+  return trimmed;
+}
+function generateJurusanCode(namaJurusan) {
+  const raw = String(namaJurusan || "").trim();
+  if (!raw) return "";
+  const upperRaw = raw.toUpperCase();
+  if (CODE_TO_JURUSAN_NAME[upperRaw]) {
+    return upperRaw;
+  }
+  const cleaned = raw.toLowerCase().replace(/\s+/g, " ");
+  if (JURUSAN_CODE_MAP[cleaned]) {
+    return JURUSAN_CODE_MAP[cleaned];
+  }
+  const stopWords = /* @__PURE__ */ new Set(["dan", "serta", "di", "ke", "yang", "atau", "keahlian", "program"]);
+  const words = cleaned.replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter((w) => w && !stopWords.has(w));
+  if (words.length === 0) return "";
+  if (words.length === 1) {
+    return words[0].slice(0, 5).toUpperCase();
+  }
+  return words.map((w) => w[0]).join("").slice(0, 5).toUpperCase();
+}
+
+// src/core/utils/nisHelpers.ts
+function stripNisSymbols(val) {
+  if (val === void 0 || val === null) return "";
+  const str = String(val).trim();
+  if (!str || str === "-") return "";
+  return str.replace(/\D/g, "");
+}
+
+// src/core/utils/raportCriteriaHelpers.ts
+function normalizeRaportCriteria(raw) {
+  const sanitizeTp = (input, fallback) => {
+    const obj2 = input && typeof input === "object" ? input : {};
+    const clampStr = (v, def, maxLen) => {
+      const s = String(v ?? "").trim();
+      return (s || def).slice(0, maxLen);
+    };
+    return {
+      title: clampStr(obj2.title, fallback.title, 220),
+      sb: clampStr(obj2.sb, fallback.sb, 500),
+      bsh: clampStr(obj2.bsh, fallback.bsh, 500),
+      mb: clampStr(obj2.mb, fallback.mb, 500),
+      bb: clampStr(obj2.bb, fallback.bb, 500)
+    };
+  };
+  if (!raw || typeof raw !== "object") {
+    return {
+      ...DEFAULT_RAPORT_CRITERIA,
+      tp1: { ...DEFAULT_RAPORT_CRITERIA.tp1 },
+      tp2: { ...DEFAULT_RAPORT_CRITERIA.tp2 },
+      tp3: { ...DEFAULT_RAPORT_CRITERIA.tp3 },
+      tp4: { ...DEFAULT_RAPORT_CRITERIA.tp4 },
+      perJurusan: {}
+    };
+  }
+  const obj = raw;
+  const perJurusan = {};
+  if (obj.perJurusan && typeof obj.perJurusan === "object" && !Array.isArray(obj.perJurusan)) {
+    const entries = Object.entries(obj.perJurusan).slice(0, 30);
+    for (const [rawCode, rawVal] of entries) {
+      const cleanCode = String(rawCode || "").trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "").slice(0, 20);
+      if (!cleanCode || !rawVal || typeof rawVal !== "object") continue;
+      const valObj = rawVal;
+      const patch = {};
+      if (valObj.tp1 && typeof valObj.tp1 === "object") {
+        patch.tp1 = sanitizeTp(valObj.tp1, DEFAULT_RAPORT_CRITERIA.tp1);
+      }
+      if (valObj.tp2 && typeof valObj.tp2 === "object") {
+        patch.tp2 = sanitizeTp(valObj.tp2, DEFAULT_RAPORT_CRITERIA.tp2);
+      }
+      if (valObj.tp3 && typeof valObj.tp3 === "object") {
+        patch.tp3 = sanitizeTp(valObj.tp3, DEFAULT_RAPORT_CRITERIA.tp3);
+      }
+      if (valObj.tp4 && typeof valObj.tp4 === "object") {
+        patch.tp4 = sanitizeTp(valObj.tp4, DEFAULT_RAPORT_CRITERIA.tp4);
+      }
+      if (typeof valObj.catatanTemplate === "string" && valObj.catatanTemplate.trim()) {
+        patch.catatanTemplate = valObj.catatanTemplate.trim().slice(0, 600);
+      }
+      if (Object.keys(patch).length > 0) {
+        perJurusan[cleanCode] = patch;
+      }
+    }
+  }
+  const catatanRaw = String(obj.catatanTemplate ?? "").trim();
+  return {
+    tp1: sanitizeTp(obj.tp1, DEFAULT_RAPORT_CRITERIA.tp1),
+    tp2: sanitizeTp(obj.tp2, DEFAULT_RAPORT_CRITERIA.tp2),
+    tp3: sanitizeTp(obj.tp3, DEFAULT_RAPORT_CRITERIA.tp3),
+    tp4: sanitizeTp(obj.tp4, DEFAULT_RAPORT_CRITERIA.tp4),
+    catatanTemplate: (catatanRaw || DEFAULT_RAPORT_CRITERIA.catatanTemplate || "").slice(0, 600),
+    perJurusan
+  };
+}
+function accumulateMonitoringAttendance(nis, idPenempatan, monitoringRows) {
+  const targetNisDigits = stripNisSymbols(nis);
+  const targetPlacement = String(idPenempatan ?? "").trim().toLowerCase();
+  let sakit = 0;
+  let izin = 0;
+  let alphaRaw = 0;
+  let recordCount = 0;
+  if (!Array.isArray(monitoringRows) || !targetNisDigits && !targetPlacement) {
+    return { sakit: 0, izin: 0, alphaRaw: 0, alphaConverted: 0, recordCount: 0 };
+  }
+  for (const row of monitoringRows) {
+    if (!row || typeof row !== "object") continue;
+    const rowNisDigits = stripNisSymbols(row.nis ?? row.NIS);
+    const rowPlacement = String(row.idPenempatan ?? row.ID_Penempatan ?? "").trim().toLowerCase();
+    const matchesNis = Boolean(targetNisDigits && rowNisDigits && rowNisDigits === targetNisDigits);
+    const matchesPlacement = Boolean(targetPlacement && rowPlacement && rowPlacement === targetPlacement);
+    if (!matchesNis && !matchesPlacement) continue;
+    const s = Math.max(0, Number(row.sakit ?? row.Sakit ?? 0) || 0);
+    const i = Math.max(0, Number(row.izin ?? row.Izin ?? 0) || 0);
+    const a = Math.max(0, Number(row.alpha ?? row.Alpha ?? 0) || 0);
+    sakit += s;
+    izin += i;
+    alphaRaw += a;
+    recordCount += 1;
+  }
+  return {
+    sakit,
+    izin,
+    alphaRaw,
+    alphaConverted: alphaRaw > 0 ? Math.ceil(alphaRaw / 2) : 0,
+    recordCount
+  };
+}
 
 // server/types.ts
 var PortalConfigError = class extends Error {
@@ -96,7 +442,7 @@ var DEFAULT_ADMIN_BOOTSTRAP_TABLES = [
 var ALLOWED_ADMIN_SHEETS = new Set(Object.keys(SHEET_TO_REST_RESOURCE));
 
 // server/utils/httpHelpers.ts
-var GAS_FETCH_TIMEOUT_MS = 15e3;
+var GAS_FETCH_TIMEOUT_MS = 18e3;
 async function fetchWithTimeout(url, init = {}, timeoutMs = GAS_FETCH_TIMEOUT_MS) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -122,10 +468,19 @@ async function fetchWithRetry(url, init = {}, options = {}) {
   const baseDelayMs = options.baseDelayMs ?? 250;
   const maxDelayMs = options.maxDelayMs ?? 1500;
   const retryOnTimeout = options.retryOnTimeout ?? false;
+  const initialTimeoutMs = options.initialTimeoutMs ?? (retryOnTimeout && retries >= 1 && timeoutMs >= 12e3 ? 8500 : timeoutMs);
   let lastError;
   for (let attempt = 0; attempt <= retries; attempt++) {
+    const attemptTimeout = attempt === 0 ? initialTimeoutMs : timeoutMs;
+    const attemptInit = attempt > 0 ? (() => {
+      const headers = new Headers(init.headers || {});
+      if (!headers.has("Connection")) {
+        headers.set("Connection", "close");
+      }
+      return { ...init, headers, cache: "no-store" };
+    })() : init;
     try {
-      const res = await fetchWithTimeout(url, init, timeoutMs);
+      const res = await fetchWithTimeout(url, attemptInit, attemptTimeout);
       if (!RETRYABLE_HTTP_STATUSES.has(res.status) || attempt === retries) {
         return res;
       }
@@ -138,7 +493,7 @@ async function fetchWithRetry(url, init = {}, options = {}) {
       }
     }
     const expDelay = Math.min(maxDelayMs, baseDelayMs * Math.pow(2, attempt));
-    const jitter = Math.floor(Math.random() * Math.max(120, Math.round(expDelay * 0.6)));
+    const jitter = Math.floor(Math.random() * Math.max(80, Math.round(expDelay * 0.5)));
     await new Promise((resolve) => setTimeout(resolve, expDelay + jitter));
   }
   throw lastError;
@@ -228,8 +583,15 @@ var __dirnameResolved = typeof __dirname !== "undefined" ? __dirname : import.me
 var isServerlessRuntime = Boolean(
   process.env.VERCEL || process.env.VERCEL_ENV || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.NOW_REGION
 );
-var BOOTSTRAP_ADMIN_EMAIL = "fatchiano1@gmail.com";
-var CONFIG_CACHE_TTL_MS = 2e4;
+var SUPER_ADMIN_EMAILS = [
+  "fatchiano1@gmail.com",
+  "fatchianoalmahy3@gmail.com"
+];
+function isServerSuperAdminEmail(email) {
+  const normalized = String(email || "").trim().toLowerCase();
+  return Boolean(normalized) && SUPER_ADMIN_EMAILS.includes(normalized);
+}
+var CONFIG_CACHE_TTL_MS = 6e4;
 function loadFirebaseConfig() {
   const candidates = [
     path.join(__dirnameResolved, "firebase-applet-config.json"),
@@ -275,12 +637,14 @@ function normalizeServerMonitoringStageControl(raw) {
       unlockedStages: [...DEFAULT_MONITORING_STAGE_CONTROL.unlockedStages],
       lockedReason: "",
       requireIssuedLetter: DEFAULT_MONITORING_STAGE_CONTROL.requireIssuedLetter ?? true,
+      requireStudentSignature: DEFAULT_MONITORING_STAGE_CONTROL.requireStudentSignature ?? false,
       gradeStage: DEFAULT_MONITORING_STAGE_CONTROL.gradeStage ?? 5,
       perJurusan: {}
     };
   }
   const requireSequential = typeof raw.requireSequential === "boolean" ? raw.requireSequential : true;
   const requireIssuedLetter = typeof raw.requireIssuedLetter === "boolean" ? raw.requireIssuedLetter : true;
+  const requireStudentSignature = typeof raw.requireStudentSignature === "boolean" ? raw.requireStudentSignature : DEFAULT_MONITORING_STAGE_CONTROL.requireStudentSignature ?? false;
   const rawList = Array.isArray(raw.unlockedStages) ? raw.unlockedStages : DEFAULT_MONITORING_STAGE_CONTROL.unlockedStages;
   const deduped = Array.from(
     new Set(
@@ -312,6 +676,7 @@ function normalizeServerMonitoringStageControl(raw) {
     unlockedStages: deduped.slice(0, 8),
     lockedReason: String(raw.lockedReason ?? "").trim().slice(0, 150),
     requireIssuedLetter,
+    requireStudentSignature,
     gradeStage,
     perJurusan
   };
@@ -360,7 +725,8 @@ async function getFirestoreWorkspaceConfig(forceRefresh = false) {
       gasDeployUrl: "",
       academicYears: [],
       templates: [],
-      monitoringStageControl: normalizeServerMonitoringStageControl(void 0)
+      monitoringStageControl: normalizeServerMonitoringStageControl(void 0),
+      raportCriteria: normalizeRaportCriteria(void 0)
     };
     if (!firebaseCfg.projectId) {
       return emptyConfig;
@@ -373,7 +739,7 @@ async function getFirestoreWorkspaceConfig(forceRefresh = false) {
       res = await fetchWithRetry(
         url,
         { headers: { Accept: "application/json" } },
-        { timeoutMs: 8e3, retries: 2, baseDelayMs: 250 }
+        { timeoutMs: 18e3, retries: 2, retryOnTimeout: true, baseDelayMs: 300 }
       );
     } catch (err) {
       if (cachedWorkspaceConfig) {
@@ -427,7 +793,8 @@ async function getFirestoreWorkspaceConfig(forceRefresh = false) {
       gasDeployUrl: normalizeServerGasUrl(String(decoded.gasDeployUrl || "")),
       academicYears,
       templates: Array.isArray(decoded.templates) ? decoded.templates : [],
-      monitoringStageControl: normalizeServerMonitoringStageControl(decoded.monitoringStageControl)
+      monitoringStageControl: normalizeServerMonitoringStageControl(decoded.monitoringStageControl),
+      raportCriteria: normalizeRaportCriteria(decoded.raportCriteria)
     };
     cachedWorkspaceConfig = { config, fetchedAt: Date.now() };
     return config;
@@ -456,6 +823,7 @@ var HUBIN_SHEETS_BLUEPRINT = [
     headers: [
       "ID",
       "NIS",
+      "NISN",
       "NIK",
       "Nama_Lengkap",
       "Jenis_Kelamin",
@@ -532,7 +900,8 @@ var HUBIN_SHEETS_BLUEPRINT = [
       "Jam_Kerja",
       "Kuota_Maksimal",
       "Terisi",
-      "Status_Kerjasama"
+      "Status_Kerjasama",
+      "Metode_TTD_DUDI"
     ],
     sampleData: []
   },
@@ -675,7 +1044,9 @@ var HUBIN_SHEETS_BLUEPRINT = [
       "Foto_Bukti_Drive",
       "Nilai_DUDI_Terkumpul",
       "Blangko_Sertifikat_Bawa",
-      "Status_Tahap"
+      "Status_Tahap",
+      "Verifikasi_Kakomli",
+      "Verifikasi_Hubin"
     ],
     sampleData: []
   },
@@ -783,8 +1154,13 @@ var SHEET_DEPENDENTS_MAP = {
     "Monitoring_5_Tahap",
     "Nilai_Dan_Sertifikat"
   ],
+  Master_Kelas_Walas: [
+    "Master_Siswa_XI",
+    "Master_Jurusan"
+  ],
   Master_Jurusan: [
     "Master_Kelas_Walas",
+    "Master_Siswa_XI",
     "Data_Pengajuan_PKL",
     "Data_Perizinan_PKL",
     "data_plotting",
@@ -809,7 +1185,7 @@ var SHEET_DEPENDENTS_MAP = {
     "Monitoring_5_Tahap",
     "Log_Penerbitan_Surat"
   ],
-  Data_Pengajuan_PKL: ["Master_Jurusan"],
+  Data_Pengajuan_PKL: ["Master_Jurusan", "Master_Siswa_XI"],
   data_plotting: [
     "Master_DUDI",
     "Master_Guru_Pendamping",
@@ -831,210 +1207,6 @@ var SHEET_DEPENDENTS_MAP = {
 };
 function getDependentSheets(sheetName) {
   return SHEET_DEPENDENTS_MAP[sheetName] || [];
-}
-
-// src/core/utils/dateHelpers.ts
-var INDONESIAN_MONTH_MAP = {
-  januari: 1,
-  jan: 1,
-  februari: 2,
-  feb: 2,
-  pebruari: 2,
-  maret: 3,
-  mar: 3,
-  april: 4,
-  apr: 4,
-  mei: 5,
-  may: 5,
-  juni: 6,
-  jun: 6,
-  juli: 7,
-  jul: 7,
-  agustus: 8,
-  agu: 8,
-  agt: 8,
-  aug: 8,
-  september: 9,
-  sep: 9,
-  sept: 9,
-  oktober: 10,
-  okt: 10,
-  oct: 10,
-  november: 11,
-  nov: 11,
-  desember: 12,
-  des: 12,
-  dec: 12
-};
-function pad2(n) {
-  return String(n).padStart(2, "0");
-}
-function isValidYmd(year, month, day) {
-  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) return false;
-  if (year < 1900 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) return false;
-  const d = new Date(Date.UTC(year, month - 1, day));
-  return d.getUTCFullYear() === year && d.getUTCMonth() === month - 1 && d.getUTCDate() === day;
-}
-function getWibCalendarParts(date = /* @__PURE__ */ new Date()) {
-  const formatter = new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Asia/Jakarta",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false
-  });
-  const parts = formatter.formatToParts(date);
-  const pick = (type) => parts.find((p) => p.type === type)?.value || "00";
-  return {
-    year: Number(pick("year")),
-    month: Number(pick("month")),
-    day: Number(pick("day")),
-    hour: pick("hour"),
-    minute: pick("minute"),
-    second: pick("second")
-  };
-}
-function getTodayWibIsoDate() {
-  const p = getWibCalendarParts(/* @__PURE__ */ new Date());
-  return `${p.year}-${pad2(p.month)}-${pad2(p.day)}`;
-}
-function getTodayWibDateTime() {
-  const p = getWibCalendarParts(/* @__PURE__ */ new Date());
-  return `${p.year}-${pad2(p.month)}-${pad2(p.day)} ${p.hour}:${p.minute}:${p.second}`;
-}
-function isIsoTimestampString(val) {
-  if (typeof val !== "string") return false;
-  return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/i.test(
-    val.trim()
-  );
-}
-function normalizeToIsoDate(val) {
-  if (val === void 0 || val === null) return "";
-  if (val instanceof Date) {
-    if (Number.isNaN(val.getTime())) return "";
-    const p = getWibCalendarParts(val);
-    return `${p.year}-${pad2(p.month)}-${pad2(p.day)}`;
-  }
-  if (typeof val === "number" && Number.isFinite(val)) {
-    if (val > 2e4 && val < 9e4) {
-      const utcMs = Date.UTC(1899, 11, 30) + Math.round(val) * 864e5;
-      const d = new Date(utcMs);
-      return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`;
-    }
-    return "";
-  }
-  const raw = String(val).trim();
-  if (!raw || raw === "-" || raw.toLowerCase() === "invalid date") return "";
-  const ymdMatch = raw.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:\s+\d{1,2}:\d{2}(?::\d{2})?)?$/);
-  if (ymdMatch) {
-    const y = Number(ymdMatch[1]);
-    const m = Number(ymdMatch[2]);
-    const d = Number(ymdMatch[3]);
-    if (isValidYmd(y, m, d)) {
-      return `${y}-${pad2(m)}-${pad2(d)}`;
-    }
-  }
-  if (isIsoTimestampString(raw)) {
-    const parsed = new Date(raw);
-    if (!Number.isNaN(parsed.getTime())) {
-      const p = getWibCalendarParts(parsed);
-      return `${p.year}-${pad2(p.month)}-${pad2(p.day)}`;
-    }
-  }
-  const dmyMatch = raw.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
-  if (dmyMatch) {
-    const d = Number(dmyMatch[1]);
-    const m = Number(dmyMatch[2]);
-    const y = Number(dmyMatch[3]);
-    if (isValidYmd(y, m, d)) {
-      return `${y}-${pad2(m)}-${pad2(d)}`;
-    }
-  }
-  const idTextMatch = raw.match(/^(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})$/);
-  if (idTextMatch) {
-    const d = Number(idTextMatch[1]);
-    const m = INDONESIAN_MONTH_MAP[idTextMatch[2].toLowerCase()];
-    const y = Number(idTextMatch[3]);
-    if (m && isValidYmd(y, m, d)) {
-      return `${y}-${pad2(m)}-${pad2(d)}`;
-    }
-  }
-  const numericOnly = /^\d+$/.test(raw);
-  if (numericOnly) {
-    const num = Number(raw);
-    if (num > 2e4 && num < 9e4) {
-      return normalizeToIsoDate(num);
-    }
-    return "";
-  }
-  return "";
-}
-
-// src/core/utils/autoIdHelpers.ts
-var JURUSAN_CODE_MAP = {
-  "desain komunikasi visual": "DKV",
-  "rekayasa perangkat lunak": "RPL",
-  "teknik alat berat": "TAB",
-  "teknik bodi kendaraan ringan": "TBKR",
-  "teknik kendaraan ringan": "TKR",
-  "teknik komputer dan jaringan": "TKJ",
-  "teknik pemesinan": "TPM",
-  "teknik pengelasan": "TPL",
-  "teknik sepeda motor": "TSM"
-};
-var CODE_TO_JURUSAN_NAME = {
-  DKV: "Desain Komunikasi Visual",
-  RPL: "Rekayasa Perangkat Lunak",
-  TAB: "Teknik Alat Berat",
-  TBKR: "Teknik Bodi Kendaraan Ringan",
-  TKR: "Teknik Kendaraan Ringan",
-  TKJ: "Teknik Komputer dan Jaringan",
-  TPM: "Teknik Pemesinan",
-  TPL: "Teknik Pengelasan",
-  TSM: "Teknik Sepeda Motor"
-};
-function resolveJurusanDisplayName(raw) {
-  const trimmed = String(raw ?? "").trim();
-  if (!trimmed) return "";
-  const upper = trimmed.toUpperCase();
-  if (CODE_TO_JURUSAN_NAME[upper]) {
-    return CODE_TO_JURUSAN_NAME[upper];
-  }
-  const lower = trimmed.toLowerCase().replace(/\s+/g, " ");
-  if (JURUSAN_CODE_MAP[lower]) {
-    return CODE_TO_JURUSAN_NAME[JURUSAN_CODE_MAP[lower]] || trimmed;
-  }
-  return trimmed;
-}
-function generateJurusanCode(namaJurusan) {
-  const raw = String(namaJurusan || "").trim();
-  if (!raw) return "";
-  const upperRaw = raw.toUpperCase();
-  if (CODE_TO_JURUSAN_NAME[upperRaw]) {
-    return upperRaw;
-  }
-  const cleaned = raw.toLowerCase().replace(/\s+/g, " ");
-  if (JURUSAN_CODE_MAP[cleaned]) {
-    return JURUSAN_CODE_MAP[cleaned];
-  }
-  const stopWords = /* @__PURE__ */ new Set(["dan", "serta", "di", "ke", "yang", "atau", "keahlian", "program"]);
-  const words = cleaned.replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter((w) => w && !stopWords.has(w));
-  if (words.length === 0) return "";
-  if (words.length === 1) {
-    return words[0].slice(0, 5).toUpperCase();
-  }
-  return words.map((w) => w[0]).join("").slice(0, 5).toUpperCase();
-}
-
-// src/core/utils/nisHelpers.ts
-function stripNisSymbols(val) {
-  if (val === void 0 || val === null) return "";
-  const str = String(val).trim();
-  if (!str || str === "-") return "";
-  return str.replace(/\D/g, "");
 }
 
 // src/core/GoogleDriveSheetService.ts
@@ -1063,6 +1235,7 @@ var GoogleDriveSheetService = class _GoogleDriveSheetService {
       Foto_URL: ["fotoUrl", "foto_url", "Foto_URL"],
       NIK: ["nik", "NIK"],
       NIS: ["nis", "NIS"],
+      NISN: ["nisn", "NISN"],
       Kelas: ["kelas", "Kelas"],
       ID: ["id", "ID", "ID_Guru", "idGuru", "id_guru"],
       // Jurusan
@@ -1096,6 +1269,7 @@ var GoogleDriveSheetService = class _GoogleDriveSheetService {
       Kuota_Maksimal: ["kuotaMaksimal", "kuota_maksimal", "Kuota_Maksimal"],
       Terisi: ["terisi", "Terisi"],
       Status_Kerjasama: ["statusKerjasama", "status_kerjasama", "Status_Kerjasama"],
+      Metode_TTD_DUDI: ["metodeTtdDudi", "metode_ttd_dudi", "Metode_TTD_DUDI"],
       // Guru
       NIP: ["nip", "NIP"],
       Email_Google: ["email", "emailGoogle", "email_google", "Email_Google"],
@@ -1167,6 +1341,8 @@ var GoogleDriveSheetService = class _GoogleDriveSheetService {
       Nilai_DUDI_Terkumpul: ["nilaiDudiTerkumpul", "nilai_dudi_terkumpul", "Nilai_DUDI_Terkumpul"],
       Blangko_Sertifikat_Bawa: ["blangkoSertifikatBawa", "blangko_sertifikat_bawa", "Blangko_Sertifikat_Bawa"],
       Status_Tahap: ["statusTahap", "status_tahap", "Status_Tahap"],
+      Verifikasi_Kakomli: ["verifikasiKakomli", "verifikasi_kakomli", "Verifikasi_Kakomli"],
+      Verifikasi_Hubin: ["verifikasiHubin", "verifikasi_hubin", "Verifikasi_Hubin"],
       // Sertifikat & Blangko
       Predikat: ["predikat", "Predikat"],
       No_Seri_Blangko: ["noSeriBlangko", "no_seri_blangko", "No_Seri_Blangko"],
@@ -1334,19 +1510,24 @@ var GoogleDriveSheetService = class _GoogleDriveSheetService {
           chosenVal = out[header];
         }
       } else {
-        const candidates = [header, ...aliases];
-        for (const keyName of candidates) {
-          const v = out[keyName];
-          if (v !== void 0 && v !== null && String(v).trim() !== "") {
-            chosenVal = v;
-            break;
-          }
-        }
-        if (chosenVal === void 0) {
+        const primaryAlias = aliases[0];
+        if (out[header] === "" && (!primaryAlias || out[primaryAlias] === "" || out[primaryAlias] === void 0)) {
+          chosenVal = "";
+        } else {
+          const candidates = [header, ...aliases];
           for (const keyName of candidates) {
-            if (out[keyName] !== void 0 && out[keyName] !== null) {
-              chosenVal = out[keyName];
+            const v = out[keyName];
+            if (v !== void 0 && v !== null && String(v).trim() !== "") {
+              chosenVal = v;
               break;
+            }
+          }
+          if (chosenVal === void 0) {
+            for (const keyName of candidates) {
+              if (out[keyName] !== void 0 && out[keyName] !== null) {
+                chosenVal = out[keyName];
+                break;
+              }
             }
           }
         }
@@ -1368,6 +1549,9 @@ var GoogleDriveSheetService = class _GoogleDriveSheetService {
           if (alias.includes("_")) {
             out[alias] = formatted;
           }
+        }
+        if (isFieldUpdated && aliases[0] && out[aliases[0]] === void 0) {
+          out[aliases[0]] = formatted;
         }
       }
     }
@@ -1434,18 +1618,29 @@ var GoogleDriveSheetService = class _GoogleDriveSheetService {
     const cleanBase = { ...baseRecord };
     const updatedKeys = Object.keys(updates || {});
     const updatedNorms = /* @__PURE__ */ new Set();
+    const sheetHeaders = this.getHeadersForSheet(sheetName);
     for (const k of updatedKeys) {
-      updatedNorms.add(_GoogleDriveSheetService.normalizeKey(k));
+      const normK = _GoogleDriveSheetService.normalizeKey(k);
+      updatedNorms.add(normK);
       for (const [header, aliases] of Object.entries(_GoogleDriveSheetService.FIELD_ALIASES)) {
         const effectiveAliases = this.getFieldAliases(sheetName, header);
         const forms = [header, ...effectiveAliases, ...aliases].map(
           (f) => _GoogleDriveSheetService.normalizeKey(f)
         );
-        if (forms.includes(_GoogleDriveSheetService.normalizeKey(k))) {
+        if (forms.includes(normK)) {
           forms.forEach((f) => updatedNorms.add(f));
         }
       }
-      if (sheetName === "Data_Perizinan_PKL" && (_GoogleDriveSheetService.normalizeKey(k) === "statusizinortu" || _GoogleDriveSheetService.normalizeKey(k) === "izin")) {
+      for (const header of sheetHeaders) {
+        const effectiveAliases = this.getFieldAliases(sheetName, header);
+        const forms = [header, ...effectiveAliases].map(
+          (f) => _GoogleDriveSheetService.normalizeKey(f)
+        );
+        if (forms.includes(normK)) {
+          forms.forEach((f) => updatedNorms.add(f));
+        }
+      }
+      if (sheetName === "Data_Perizinan_PKL" && (normK === "statusizinortu" || normK === "izin")) {
         updatedNorms.add("izin");
         updatedNorms.add("statusizinortu");
       }
@@ -1550,6 +1745,9 @@ var GoogleDriveSheetService = class _GoogleDriveSheetService {
       if (!record.kontakPic && record.noTelpDudi) {
         record.kontakPic = record.noTelpDudi;
       }
+      if (!record.metodeTtdDudi) {
+        record.metodeTtdDudi = "Stempel Basah";
+      }
     }
     if (sheetName === "data_plotting" || sheetName === "Plotting_Pemberangkatan" || sheetName === "Nilai_Dan_Sertifikat") {
       if (!record.dudiTujuan && record.namaDudi) {
@@ -1583,6 +1781,153 @@ var GoogleDriveSheetService = class _GoogleDriveSheetService {
     }
     return record;
   }
+  buildNormalizedRowRecord(sheetName, headers, headerDescriptors, raw, resolvedRowIndex) {
+    const cleanKeyLookup = /* @__PURE__ */ new Map();
+    for (const [k, v] of Object.entries(raw)) {
+      if (k === "_sheetRowNumber" || v === void 0 || v === null) continue;
+      const ck = _GoogleDriveSheetService.normalizeKey(k);
+      if (ck && !cleanKeyLookup.has(ck)) {
+        cleanKeyLookup.set(ck, v);
+      }
+    }
+    const record = {};
+    for (let i = 0; i < headers.length; i++) {
+      const desc = headerDescriptors[i];
+      if (!desc || desc.header === "_sheetRowNumber") continue;
+      let cellVal = raw[desc.header];
+      if (cellVal === void 0 || cellVal === null) {
+        for (let a = 0; a < desc.aliases.length; a++) {
+          const aliasVal = raw[desc.aliases[a]];
+          if (aliasVal !== void 0 && aliasVal !== null) {
+            cellVal = aliasVal;
+            break;
+          }
+        }
+      }
+      if (cellVal === void 0 || cellVal === null) {
+        cellVal = cleanKeyLookup.get(desc.cleanHeader);
+      }
+      if (cellVal === void 0 || cellVal === null) {
+        cellVal = "";
+      }
+      let normalizedRawCell = cellVal;
+      if (desc.isDateHeader || desc.cleanHeader !== "timestamp" && isIsoTimestampString(cellVal)) {
+        const iso = normalizeToIsoDate(cellVal);
+        if (iso) normalizedRawCell = iso;
+      } else if (desc.cleanHeader === "nis" && typeof cellVal === "string") {
+        const digits = stripNisSymbols(cellVal);
+        if (digits) normalizedRawCell = digits;
+      } else if (desc.cleanHeader === "nis" && typeof cellVal === "number" && Number.isFinite(cellVal)) {
+        normalizedRawCell = String(Math.trunc(cellVal));
+      }
+      let parsedVal = normalizedRawCell;
+      if (typeof normalizedRawCell === "string") {
+        const trimmed = normalizedRawCell.trim();
+        const lower = trimmed.toLowerCase();
+        if (desc.isBooleanHeader && (lower === "ya" || lower === "true" || lower === "sudah")) {
+          parsedVal = true;
+        } else if (desc.isBooleanHeader && (lower === "belum" || lower === "false" || lower === "tidak")) {
+          parsedVal = false;
+        } else if (!desc.skipNumeric && trimmed !== "" && !isNaN(Number(trimmed))) {
+          parsedVal = Number(trimmed);
+        }
+      }
+      if (record[desc.primaryKey] === void 0 || record[desc.primaryKey] === "" || parsedVal !== "") {
+        record[desc.primaryKey] = parsedVal;
+      }
+      if (desc.cleanHeader === "idjurusan" && normalizedRawCell) {
+        const code = generateJurusanCode(String(normalizedRawCell)) || String(normalizedRawCell).trim();
+        record.idJurusan = code;
+        if (!record.jurusan) {
+          record.jurusan = resolveJurusanDisplayName(normalizedRawCell);
+        }
+      } else if (desc.cleanHeader === "jurusan") {
+        const resolved = resolveJurusanDisplayName(normalizedRawCell || record.idJurusan);
+        if (resolved) record.jurusan = resolved;
+      }
+      record[desc.header] = normalizedRawCell;
+    }
+    if (!record.jurusan && record.idJurusan) {
+      record.jurusan = resolveJurusanDisplayName(record.idJurusan);
+    }
+    if (!record.idJurusan && record.jurusan && (sheetName === "Master_Siswa_XI" || sheetName === "Master_Siswa" || sheetName === "Master_Kelas_Walas")) {
+      record.idJurusan = generateJurusanCode(String(record.jurusan));
+    }
+    if (sheetName === "Master_DUDI") {
+      if (!record.noTelpDudi && record.kontakPic) {
+        record.noTelpDudi = record.kontakPic;
+      }
+      if (!record.kontakPic && record.noTelpDudi) {
+        record.kontakPic = record.noTelpDudi;
+      }
+      if (!record.metodeTtdDudi) {
+        record.metodeTtdDudi = "Stempel Basah";
+      }
+    }
+    if (sheetName === "data_plotting" || sheetName === "Plotting_Pemberangkatan" || sheetName === "Nilai_Dan_Sertifikat") {
+      if (!record.dudiTujuan && record.namaDudi) {
+        record.dudiTujuan = record.namaDudi;
+      }
+      if (!record.namaDudi && record.dudiTujuan) {
+        record.namaDudi = record.dudiTujuan;
+      }
+    }
+    const sheetRowNum = typeof raw._sheetRowNumber === "number" && raw._sheetRowNumber >= 2 ? raw._sheetRowNumber : resolvedRowIndex + 2;
+    record._sheetRowNumber = sheetRowNum;
+    if (!record.id) {
+      record.id = record.ID || record.No_Pengajuan || record.noPengajuan || record.ID_Perizinan || record.noPerizinan || record.ID_Penempatan || record.idPenempatan || record.ID_Monitoring || record.idMonitoring || record.ID_Terbit || record.idTerbit || record.NIS || record.nis || `row_${sheetRowNum}`;
+    }
+    if ((sheetName === "Monitoring_5_Tahap" || sheetName.startsWith("Monitoring_")) && (!record.nis || !record.namaSiswa)) {
+      const rawDaftar = String(record.daftarSiswa || record.Daftar_Siswa || "").trim();
+      if (rawDaftar) {
+        const match = rawDaftar.match(/^(.*?)\s*\(([^)]+)\)\s*$/);
+        if (match) {
+          if (!record.namaSiswa && match[1].trim()) {
+            record.namaSiswa = match[1].trim();
+          }
+          if (!record.nis) {
+            const digits = stripNisSymbols(match[2]);
+            if (digits) record.nis = digits;
+          }
+        } else if (!record.namaSiswa) {
+          record.namaSiswa = rawDaftar;
+        }
+      }
+    }
+    return record;
+  }
+  prepareNormalizationPlan(sheetName, rawRows) {
+    const blueprintHeaders = this.getHeadersForSheet(sheetName);
+    const headerSet = new Set(blueprintHeaders);
+    const validRows = [];
+    for (let i = 0; i < rawRows.length; i++) {
+      const raw = rawRows[i];
+      if (!raw || typeof raw !== "object") continue;
+      validRows.push(raw);
+      const keys = Object.keys(raw);
+      for (let k = 0; k < keys.length; k++) {
+        const key = keys[k];
+        if (key !== "_sheetRowNumber") headerSet.add(key);
+      }
+    }
+    const headers = Array.from(headerSet);
+    const headerDescriptors = headers.map((header) => {
+      const aliases = this.getFieldAliases(sheetName, header);
+      const primaryKey = aliases[0] || header.charAt(0).toLowerCase() + header.slice(1);
+      const cleanHeader = _GoogleDriveSheetService.normalizeKey(header);
+      const upperHeader = header.toUpperCase();
+      return {
+        header,
+        cleanHeader,
+        primaryKey,
+        aliases,
+        isBooleanHeader: _GoogleDriveSheetService.BOOLEAN_HEADER_KEYS.has(cleanHeader),
+        isDateHeader: _GoogleDriveSheetService.DATE_HEADER_KEYS.has(cleanHeader),
+        skipNumeric: upperHeader.includes("NIS") || upperHeader.includes("NIK") || upperHeader.includes("NO_") || upperHeader.includes("KONTAK") || upperHeader.includes("HP") || upperHeader.includes("NIP") || upperHeader.includes("PIN") || upperHeader.includes("TELEPON") || upperHeader.includes("SERI")
+      };
+    });
+    return { validRows, headers, headerDescriptors };
+  }
   /**
    * Normalizes raw row objects returned by GAS Web App / Server Proxy
    * into the exact same typed/aliased record shape used by all UI modules.
@@ -1590,39 +1935,64 @@ var GoogleDriveSheetService = class _GoogleDriveSheetService {
   normalizeExternalRows(sheetName, rawRows) {
     if (!Array.isArray(rawRows) || rawRows.length === 0) return [];
     const seenIds = /* @__PURE__ */ new Set();
-    const blueprintHeaders = this.getHeadersForSheet(sheetName);
-    return rawRows.filter((raw) => raw && typeof raw === "object").map((raw, idx) => {
-      const dynamicKeys = Object.keys(raw).filter((k) => k !== "_sheetRowNumber");
-      const headerSet = new Set(blueprintHeaders);
-      dynamicKeys.forEach((k) => headerSet.add(k));
-      const headers = Array.from(headerSet);
-      const rowValues = headers.map((header) => {
-        if (raw[header] !== void 0 && raw[header] !== null) return raw[header];
-        const aliases = this.getFieldAliases(sheetName, header);
-        for (const alias of aliases) {
-          if (raw[alias] !== void 0 && raw[alias] !== null) return raw[alias];
-        }
-        const cleanHeader = header.toLowerCase().replace(/[^a-z0-9]/g, "");
-        for (const recKey of dynamicKeys) {
-          if (recKey.toLowerCase().replace(/[^a-z0-9]/g, "") === cleanHeader && raw[recKey] !== void 0 && raw[recKey] !== null) {
-            return raw[recKey];
-          }
-        }
-        return "";
-      });
+    const { validRows, headers, headerDescriptors } = this.prepareNormalizationPlan(sheetName, rawRows);
+    return validRows.map((raw, idx) => {
       const resolvedRowIndex = typeof raw._sheetRowNumber === "number" && raw._sheetRowNumber >= 2 ? raw._sheetRowNumber - 2 : idx;
-      const rec = this.rowToRecord(sheetName, headers, rowValues, resolvedRowIndex);
-      const sheetRowNumber = typeof raw._sheetRowNumber === "number" && raw._sheetRowNumber >= 2 ? raw._sheetRowNumber : resolvedRowIndex + 2;
-      rec._sheetRowNumber = sheetRowNumber;
-      const baseId = String(rec.id || `row_${sheetRowNumber}`);
+      const rec = this.buildNormalizedRowRecord(
+        sheetName,
+        headers,
+        headerDescriptors,
+        raw,
+        resolvedRowIndex
+      );
+      const baseId = String(rec.id || `row_${rec._sheetRowNumber}`);
       if (seenIds.has(baseId)) {
-        rec.id = `${baseId}#r${sheetRowNumber}`;
+        rec.id = `${baseId}#r${rec._sheetRowNumber}`;
       } else {
         rec.id = baseId;
       }
       seenIds.add(rec.id);
       return rec;
     });
+  }
+  /**
+   * Versi non-blocking yang melakukan yield ke event loop setiap chunk baris agar
+   * halaman admin seperti Pengajuan PKL tetap responsif saat sinkronisasi ribuan baris.
+   */
+  async normalizeExternalRowsAsync(sheetName, rawRows, chunkSize = 160) {
+    if (!Array.isArray(rawRows) || rawRows.length === 0) return [];
+    if (rawRows.length <= chunkSize) {
+      return this.normalizeExternalRows(sheetName, rawRows);
+    }
+    const seenIds = /* @__PURE__ */ new Set();
+    const { validRows, headers, headerDescriptors } = this.prepareNormalizationPlan(sheetName, rawRows);
+    const out = new Array(validRows.length);
+    for (let start = 0; start < validRows.length; start += chunkSize) {
+      const end = Math.min(start + chunkSize, validRows.length);
+      for (let idx = start; idx < end; idx++) {
+        const raw = validRows[idx];
+        const resolvedRowIndex = typeof raw._sheetRowNumber === "number" && raw._sheetRowNumber >= 2 ? raw._sheetRowNumber - 2 : idx;
+        const rec = this.buildNormalizedRowRecord(
+          sheetName,
+          headers,
+          headerDescriptors,
+          raw,
+          resolvedRowIndex
+        );
+        const baseId = String(rec.id || `row_${rec._sheetRowNumber}`);
+        if (seenIds.has(baseId)) {
+          rec.id = `${baseId}#r${rec._sheetRowNumber}`;
+        } else {
+          rec.id = baseId;
+        }
+        seenIds.add(rec.id);
+        out[idx] = rec;
+      }
+      if (end < validRows.length) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+    }
+    return out;
   }
 };
 
@@ -1649,12 +2019,29 @@ var SHEET_CACHE_STALE_MAX_MS = 6e5;
 var SHEET_CACHE_TTL_MS = SHEET_CACHE_SOFT_TTL_MS;
 var BACKGROUND_REVALIDATION_LOCK_MAX_MS = 2e4;
 var sheetCache = /* @__PURE__ */ new Map();
+var recentV4Writes = /* @__PURE__ */ new Map();
+var RECENT_V4_WRITE_TTL_MS = 1e5;
 var inFlightSheetFetches = /* @__PURE__ */ new Map();
 var inFlightBackgroundRevalidations = /* @__PURE__ */ new Map();
 var siswaIndexCache = /* @__PURE__ */ new Map();
 var metadataCacheClearHooks = [];
 function registerMetadataCacheClearHook(hook) {
   metadataCacheClearHooks.push(hook);
+}
+function markSheetV4Written(spreadsheetId, sheetName) {
+  if (!spreadsheetId || !sheetName) return;
+  recentV4Writes.set(`${spreadsheetId}::${sheetName}`, Date.now());
+}
+function wasRecentlyV4Written(spreadsheetId, sheetName) {
+  if (!spreadsheetId || !sheetName) return false;
+  const key = `${spreadsheetId}::${sheetName}`;
+  const ts = recentV4Writes.get(key);
+  if (!ts) return false;
+  if (Date.now() - ts > RECENT_V4_WRITE_TTL_MS) {
+    recentV4Writes.delete(key);
+    return false;
+  }
+  return true;
 }
 function isBackgroundRevalidationActive(cacheKey) {
   const startedAt = inFlightBackgroundRevalidations.get(cacheKey);
@@ -1717,7 +2104,7 @@ function getOrBuildSiswaIndex(spreadsheetId, rows) {
 
 // server/services/sheetsApiV4Client.ts
 import crypto2 from "crypto";
-var SHEETS_API_TIMEOUT_MS = 8e3;
+var SHEETS_API_TIMEOUT_MS = 18e3;
 var SHEETS_METADATA_TTL_MS = 3e5;
 var sheetsAccessTokenCache = null;
 var inFlightSheetsTokenPromise = null;
@@ -1726,6 +2113,16 @@ var inFlightMetadataFetches = /* @__PURE__ */ new Map();
 registerMetadataCacheClearHook(() => {
   sheetMetadataCache.clear();
 });
+var lastSheetsFallbackReason = null;
+function recordSheetsApiFallbackReason(reason) {
+  const clean = String(reason || "").trim();
+  if (clean) {
+    lastSheetsFallbackReason = clean.slice(0, 180);
+  }
+}
+function clearSheetsApiFallbackReason() {
+  lastSheetsFallbackReason = null;
+}
 function invalidateSheetsAccessTokenCache() {
   sheetsAccessTokenCache = null;
 }
@@ -1756,33 +2153,80 @@ var SHEETS_TIMESTAMP_HEADER_KEYS = /* @__PURE__ */ new Set(["timestamp", "update
 function normalizeSheetsHeaderKey(key) {
   return String(key || "").toLowerCase().replace(/[^a-z0-9]/g, "");
 }
+function stripSurroundingQuotes(raw) {
+  const s = raw.trim();
+  if (s.startsWith('"') && s.endsWith('"') && !s.startsWith('{"') || s.startsWith("'") && s.endsWith("'")) {
+    return s.slice(1, -1).trim();
+  }
+  return s;
+}
+function parseServiceAccountObject(jsonText) {
+  const normalized = stripSurroundingQuotes(jsonText).replace(/\\"/g, '"');
+  if (!normalized.startsWith("{")) return null;
+  const parsed = JSON.parse(normalized);
+  const clientEmail = String(parsed?.client_email || "").trim();
+  const privateKey = String(parsed?.private_key || "").replace(/\\\\n/g, "\n").replace(/\\n/g, "\n").trim();
+  if (clientEmail && privateKey) {
+    return { clientEmail, privateKey };
+  }
+  return null;
+}
+function tryDecodeBase64ToText(rawB64) {
+  const clean = stripSurroundingQuotes(rawB64).replace(/\s+/g, "");
+  if (!clean || clean.startsWith("{")) return clean;
+  try {
+    return Buffer.from(clean, "base64").toString("utf8");
+  } catch {
+    return "";
+  }
+}
 function getGoogleServiceAccountCreds() {
   try {
     const rawJson = String(process.env.GOOGLE_SERVICE_ACCOUNT_JSON || "").trim();
-    const rawB64 = String(process.env.GOOGLE_SERVICE_ACCOUNT_B64 || "").trim();
-    const jsonText = rawJson || (rawB64 ? Buffer.from(rawB64, "base64").toString("utf8") : "");
-    if (jsonText) {
-      const parsed = JSON.parse(jsonText);
-      const clientEmail = String(parsed?.client_email || "").trim();
-      const privateKey = String(parsed?.private_key || "").replace(/\\n/g, "\n").trim();
-      if (clientEmail && privateKey) {
-        return { clientEmail, privateKey };
+    if (rawJson) {
+      const fromJson = parseServiceAccountObject(rawJson);
+      if (fromJson) return fromJson;
+      const decodedIfB64 = tryDecodeBase64ToText(rawJson);
+      if (decodedIfB64.startsWith("{")) {
+        const fromB64 = parseServiceAccountObject(decodedIfB64);
+        if (fromB64) return fromB64;
       }
+      recordSheetsApiFallbackReason("GOOGLE_SERVICE_ACCOUNT_JSON tidak valid atau terpotong.");
+    }
+    const rawB64 = String(process.env.GOOGLE_SERVICE_ACCOUNT_B64 || "").trim();
+    if (rawB64) {
+      const text = rawB64.startsWith("{") ? rawB64 : tryDecodeBase64ToText(rawB64);
+      const fromB64 = parseServiceAccountObject(text);
+      if (fromB64) return fromB64;
+      recordSheetsApiFallbackReason("GOOGLE_SERVICE_ACCOUNT_B64 gagal di-decode sebagai JSON Service Account.");
     }
   } catch (err) {
+    recordSheetsApiFallbackReason(`Parse Service Account gagal: ${err?.message || "invalid JSON"}`);
     console.warn("[Sheets API v4] Invalid GOOGLE_SERVICE_ACCOUNT_JSON/B64:", err?.message);
   }
-  const email = String(process.env.GOOGLE_CLIENT_EMAIL || "").trim();
-  const key = String(process.env.GOOGLE_PRIVATE_KEY || "").replace(/\\n/g, "\n").trim();
+  const email = stripSurroundingQuotes(String(process.env.GOOGLE_CLIENT_EMAIL || ""));
+  const key = stripSurroundingQuotes(String(process.env.GOOGLE_PRIVATE_KEY || "")).replace(/\\\\n/g, "\n").replace(/\\n/g, "\n").trim();
   if (email && key) {
     return { clientEmail: email, privateKey: key };
   }
   return null;
 }
 function getGoogleSheetsApiKey() {
-  return String(
-    process.env.GOOGLE_SHEETS_API_KEY || process.env.GOOGLE_CONSOLE_API_KEY || process.env.GOOGLE_API_KEY || ""
-  ).trim();
+  return stripSurroundingQuotes(
+    String(
+      process.env.GOOGLE_SHEETS_API_KEY || process.env.GOOGLE_CONSOLE_API_KEY || process.env.GOOGLE_API_KEY || ""
+    )
+  );
+}
+function getSheetsApiDiagnostics() {
+  const hasServiceAccount = Boolean(getGoogleServiceAccountCreds());
+  const hasApiKey = Boolean(getGoogleSheetsApiKey());
+  return {
+    sheetsApiMode: hasServiceAccount ? "service_account" : hasApiKey ? "api_key_read_only" : "gas_only",
+    hasServiceAccount,
+    hasApiKey,
+    lastFallbackReason: lastSheetsFallbackReason
+  };
 }
 async function resolveGoogleSheetsWriteAuth() {
   const sa = getGoogleServiceAccountCreds();
@@ -1824,7 +2268,7 @@ async function resolveGoogleSheetsWriteAuth() {
               "urn:ietf:params:oauth:grant-type:jwt-bearer"
             )}&assertion=${encodeURIComponent(assertion)}`
           },
-          { timeoutMs: SHEETS_API_TIMEOUT_MS, retries: 1, baseDelayMs: 200 }
+          { timeoutMs: SHEETS_API_TIMEOUT_MS, initialTimeoutMs: 8e3, retries: 2, retryOnTimeout: true, baseDelayMs: 200 }
         );
         if (!tokenRes.ok) {
           const errTxt = await tokenRes.text().catch(() => "");
@@ -1917,7 +2361,7 @@ async function getSpreadsheetMetadataViaApiV4(spreadsheetId, auth, forceRefresh 
     const res = await fetchWithRetry(
       url,
       { method: "GET", headers },
-      { timeoutMs: SHEETS_API_TIMEOUT_MS, retries: 2, baseDelayMs: 200 }
+      { timeoutMs: SHEETS_API_TIMEOUT_MS, initialTimeoutMs: 8e3, retries: 2, retryOnTimeout: true, baseDelayMs: 200 }
     );
     if (!res.ok) {
       if (res.status === 401) invalidateSheetsAccessTokenCache();
@@ -2007,7 +2451,13 @@ async function tryFetchBatchSheetsViaApiV4(spreadsheetId, requestedSheets, optio
   const auth = await resolveGoogleSheetsReadAuth();
   if (!auth) return null;
   try {
-    const meta = await getSpreadsheetMetadataViaApiV4(spreadsheetId, auth, forceRefresh);
+    let meta = await getSpreadsheetMetadataViaApiV4(spreadsheetId, auth, false);
+    const hasMissingNonOptional = requestedSheets.some(
+      (reqName) => !resolveActualTabName(reqName, meta.tabNames) && reqName !== "Master_Akun" && !optionalSheets.has(reqName)
+    );
+    if (hasMissingNonOptional || forceRefresh && meta.tabNames.length === 0) {
+      meta = await getSpreadsheetMetadataViaApiV4(spreadsheetId, auth, true);
+    }
     const results = {};
     const resolvedEntries = [];
     for (const reqName of requestedSheets) {
@@ -2017,6 +2467,7 @@ async function tryFetchBatchSheetsViaApiV4(spreadsheetId, requestedSheets, optio
           results[reqName] = [];
           continue;
         }
+        recordSheetsApiFallbackReason(`Tab [${reqName}] tidak ditemukan di metadata Spreadsheet.`);
         return null;
       }
       resolvedEntries.push({ requestedName: reqName, actualTab });
@@ -2033,11 +2484,12 @@ async function tryFetchBatchSheetsViaApiV4(spreadsheetId, requestedSheets, optio
     const res = await fetchWithRetry(
       url,
       { method: "GET", headers },
-      { timeoutMs: SHEETS_API_TIMEOUT_MS, retries: 2, baseDelayMs: 200 }
+      { timeoutMs: SHEETS_API_TIMEOUT_MS, initialTimeoutMs: 8500, retries: 2, retryOnTimeout: true, baseDelayMs: 200 }
     );
     if (!res.ok) {
       if (res.status === 401) invalidateSheetsAccessTokenCache();
       const errTxt = await res.text().catch(() => "");
+      recordSheetsApiFallbackReason(`Sheets API batchGet HTTP ${res.status}`);
       console.warn(`[Sheets API v4] batchGet HTTP ${res.status}: ${errTxt.slice(0, 140)}`);
       return null;
     }
@@ -2052,31 +2504,43 @@ async function tryFetchBatchSheetsViaApiV4(spreadsheetId, requestedSheets, optio
     for (const entry of resolvedEntries) {
       results[entry.requestedName] = rowsByActualTab.get(entry.actualTab) || [];
     }
+    clearSheetsApiFallbackReason();
     return results;
   } catch (err) {
+    recordSheetsApiFallbackReason(err?.message || "Sheets API v4 read error");
     console.warn("[Sheets API v4] Fallback to GAS:", err?.message);
     return null;
   }
 }
 
-// server/services/sheetsApiV4Write.ts
-var SCHEMA_CACHE_TTL_MS = 3e5;
-var sheetWriteSchemaCache = /* @__PURE__ */ new Map();
-var writeMutexChains = /* @__PURE__ */ new Map();
-registerMetadataCacheClearHook(() => {
-  sheetWriteSchemaCache.clear();
-});
+// server/services/sheets/sheetsWriteKeyMapping.ts
+var SHEET_PRIMARY_KEY_NORM = {
+  Master_Siswa_XI: "id",
+  Master_Siswa: "id",
+  Master_Jurusan: "id",
+  Master_Kelas_Walas: "id",
+  Master_DUDI: "id",
+  Master_Guru_Pendamping: "id",
+  Master_Akun: "id",
+  Data_Pengajuan_PKL: "nopengajuan",
+  Data_Perizinan_PKL: "idperizinan",
+  data_plotting: "idpenempatan",
+  Plotting_Pemberangkatan: "idpenempatan",
+  Nilai_Dan_Sertifikat: "idpenempatan",
+  Monitoring_5_Tahap: "idmonitoring",
+  Log_Penerbitan_Surat: "idterbit"
+};
 var KEY_ALIASES = {
-  id: ["id", "idguru", "iddudi", "nopengajuan", "idperizinan", "idpenempatan", "idmonitoring", "idterbit"],
-  nopengajuan: ["nopengajuan", "id"],
-  idperizinan: ["idperizinan", "noperizinan", "id"],
-  noperizinan: ["noperizinan", "idperizinan", "id"],
-  idpenempatan: ["idpenempatan", "id"],
-  idmonitoring: ["idmonitoring", "id"],
-  idterbit: ["idterbit", "id"],
-  iddudi: ["iddudi", "id"],
+  id: ["id", "nopengajuan", "idperizinan", "idpenempatan", "idmonitoring", "idterbit"],
+  nopengajuan: ["nopengajuan"],
+  idperizinan: ["idperizinan", "noperizinan"],
+  noperizinan: ["noperizinan", "idperizinan"],
+  idpenempatan: ["idpenempatan"],
+  idmonitoring: ["idmonitoring"],
+  idterbit: ["idterbit"],
+  iddudi: ["iddudi"],
   idgurupendamping: ["idgurupendamping", "idguru"],
-  idguru: ["idguru", "idgurupendamping", "id"],
+  idguru: ["idguru", "idgurupendamping"],
   nohp: ["nohp", "nohpsiswa", "nowa"],
   nohpsiswa: ["nohpsiswa", "nohp", "nowa"],
   nowa: ["nowa", "kontakwa", "nohpsiswa"],
@@ -2115,8 +2579,8 @@ var KEY_ALIASES = {
   nilaialurbisnis: ["nilaialurbisnis", "nilaialurbisnisduniakerja"],
   nilairatarata: ["nilairatarata", "nilaidudi", "nilaiakhir"],
   nilaidudi: ["nilaidudi", "nilairatarata", "nilaiakhir"],
-  idjurusan: ["idjurusan", "jurusan"],
-  jurusan: ["jurusan", "idjurusan"],
+  idjurusan: ["idjurusan"],
+  jurusan: ["jurusan"],
   namalengkap: ["namalengkap", "nama", "namasiswa", "namaguru"],
   namaguru: ["namaguru", "namalengkap", "nama"],
   namasiswa: ["namasiswa", "nama", "namalengkap"],
@@ -2137,20 +2601,10 @@ var KEY_ALIASES = {
   aktivitaskrt: ["aktivitaskrt"],
   kompetensididapat: ["kompetensididapat", "kompetensisiswa"],
   kondisibengkel: ["kondisibengkel"],
-  ttdsiswa: ["ttdsiswa"]
+  ttdsiswa: ["ttdsiswa"],
+  verifikasikakomli: ["verifikasikakomli"],
+  verifikasihubin: ["verifikasihubin"]
 };
-function normalizeKey(key) {
-  return String(key || "").toLowerCase().replace(/[^a-z0-9]/g, "");
-}
-function quoteA1Sheet(tabName) {
-  return `'${tabName.replace(/'/g, "''")}'`;
-}
-function formatWriteCellValue(val) {
-  if (val === void 0 || val === null) return "";
-  if (typeof val === "boolean") return val ? "Ya" : "Belum";
-  if (typeof val === "number") return Number.isFinite(val) ? val : "";
-  return String(val);
-}
 var PRIMARY_ID_NORM_KEYS = /* @__PURE__ */ new Set([
   "id",
   "nopengajuan",
@@ -2160,40 +2614,43 @@ var PRIMARY_ID_NORM_KEYS = /* @__PURE__ */ new Set([
   "idmonitoring",
   "idterbit"
 ]);
-function getNormalizedValue(rowObj, header) {
-  if (!rowObj || typeof rowObj !== "object") return void 0;
-  const target = normalizeKey(header);
-  const candidateTargets = KEY_ALIASES[target] || [target];
-  const keys = Object.keys(rowObj);
-  const sanitizePrimaryIfNeeded = (val) => {
-    if (!PRIMARY_ID_NORM_KEYS.has(target) || typeof val !== "string") return val;
-    const { cleanId, rowNum } = parseRowHintFromId(val);
-    if (rowNum > 0 && !cleanId) return void 0;
-    return cleanId;
-  };
-  let firstDefined = void 0;
-  if (rowObj[header] !== void 0) {
-    const cleaned = sanitizePrimaryIfNeeded(rowObj[header]);
-    if (cleaned !== void 0 && String(cleaned === null ? "" : cleaned).trim() !== "") {
-      return cleaned;
-    }
-    firstDefined = cleaned;
+function normalizeKey(key) {
+  return String(key || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+function extractHeaderLabelFromFormula(formulaStr) {
+  const f = String(formulaStr || "").trim();
+  if (!f || !f.startsWith("=")) return "";
+  const braceMatch = f.match(/^=\s*\{\s*"([^"]+)"\s*[;,]/);
+  if (braceMatch && braceMatch[1]) return String(braceMatch[1]).trim();
+  const vstackMatch = f.match(/^=\s*VSTACK\s*\(\s*"([^"]+)"\s*[;,]/i);
+  if (vstackMatch && vstackMatch[1]) return String(vstackMatch[1]).trim();
+  const ifRowMatch = f.match(/IF\s*\(\s*ROW\s*\([^)]*\)\s*=\s*1\s*[;,]\s*"([^"]+)"/i);
+  if (ifRowMatch && ifRowMatch[1]) return String(ifRowMatch[1]).trim();
+  return "";
+}
+function isCorruptedForeignKeyValue(targetNorm, val) {
+  if (typeof val !== "string") return false;
+  const trimmed = val.trim().toUpperCase();
+  if (!trimmed) return false;
+  if (targetNorm === "iddudi") {
+    return /^(PLT|MON|IZN|TRB|PGL)-/.test(trimmed);
   }
-  for (const wanted of candidateTargets) {
-    for (const k of keys) {
-      if (k === "_sheetRowNumber") continue;
-      if (normalizeKey(k) === wanted) {
-        const val = sanitizePrimaryIfNeeded(rowObj[k]);
-        if (val !== void 0 && val !== null && String(val).trim() !== "") {
-          return val;
-        }
-        if (firstDefined === void 0 && val !== void 0) {
-          firstDefined = val;
-        }
-      }
-    }
+  if (targetNorm === "idgurupendamping" || targetNorm === "idguru") {
+    return /^(PLT|MON|IZN|TRB|PGL|DUD)-/.test(trimmed);
   }
-  return firstDefined;
+  if (targetNorm === "idpenempatan") {
+    return /^(DUD|GUR|MON|IZN|TRB|PGL)-/.test(trimmed);
+  }
+  return false;
+}
+function quoteA1Sheet(tabName) {
+  return `'${tabName.replace(/'/g, "''")}'`;
+}
+function formatWriteCellValue(val) {
+  if (val === void 0 || val === null) return "";
+  if (typeof val === "boolean") return val ? "Ya" : "Belum";
+  if (typeof val === "number") return Number.isFinite(val) ? val : "";
+  return String(val);
 }
 function parseRowHintFromId(rawId) {
   const str = String(rawId || "").trim();
@@ -2206,6 +2663,44 @@ function parseRowHintFromId(rawId) {
     return { cleanId: "", rowNum: Number(placeholderMatch[1]) };
   }
   return { cleanId: str, rowNum: 0 };
+}
+function getNormalizedValue(rowObj, header, sheetName) {
+  if (!rowObj || typeof rowObj !== "object") return void 0;
+  const target = normalizeKey(header);
+  const baseAliases = KEY_ALIASES[target] || [target];
+  const sheetPkNorm = sheetName ? SHEET_PRIMARY_KEY_NORM[sheetName] : void 0;
+  const candidateTargets = sheetPkNorm && target === sheetPkNorm && !baseAliases.includes("id") ? [...baseAliases, "id"] : baseAliases;
+  const keys = Object.keys(rowObj);
+  const sanitizeValueForTarget = (val) => {
+    if (isCorruptedForeignKeyValue(target, val)) return void 0;
+    if (!PRIMARY_ID_NORM_KEYS.has(target) || typeof val !== "string") return val;
+    const { cleanId, rowNum } = parseRowHintFromId(val);
+    if (rowNum > 0 && !cleanId) return void 0;
+    return cleanId;
+  };
+  let firstDefined = void 0;
+  if (rowObj[header] !== void 0) {
+    const cleaned = sanitizeValueForTarget(rowObj[header]);
+    if (cleaned !== void 0 && String(cleaned === null ? "" : cleaned).trim() !== "") {
+      return cleaned;
+    }
+    firstDefined = cleaned;
+  }
+  for (const wanted of candidateTargets) {
+    for (const k of keys) {
+      if (k === "_sheetRowNumber") continue;
+      if (normalizeKey(k) === wanted) {
+        const val = sanitizeValueForTarget(rowObj[k]);
+        if (val !== void 0 && val !== null && String(val).trim() !== "") {
+          return val;
+        }
+        if (firstDefined === void 0 && val !== void 0) {
+          firstDefined = val;
+        }
+      }
+    }
+  }
+  return firstDefined;
 }
 function extractRecordId(obj) {
   if (!obj || typeof obj !== "object") return "";
@@ -2279,7 +2774,7 @@ function findRowIndexById(values, headers, targetId, rowObj, sheetName, explicit
   const namaWanted = String(
     rowObj && (rowObj.Nama_Siswa || rowObj.namaSiswa || rowObj.Nama_Lengkap || rowObj.Nama_DUDI) || ""
   ).trim();
-  if (namaWanted && namaColIdx !== -1 && (rowNumHint >= 2 || !cleanId)) {
+  if (namaWanted && namaColIdx !== -1 && !cleanId) {
     for (let r4 = 1; r4 < values.length; r4++) {
       if (String(values[r4]?.[namaColIdx] ?? "").trim().toLowerCase() === namaWanted.toLowerCase()) {
         return r4;
@@ -2288,6 +2783,13 @@ function findRowIndexById(values, headers, targetId, rowObj, sheetName, explicit
   }
   return -1;
 }
+
+// server/services/sheets/sheetsWriteLowLevel.ts
+var sheetWriteSchemaCache = /* @__PURE__ */ new Map();
+var writeMutexChains = /* @__PURE__ */ new Map();
+registerMetadataCacheClearHook(() => {
+  sheetWriteSchemaCache.clear();
+});
 function getNextAppendRowNonFormula(values, isFormulaCol) {
   if (values.length <= 1) return 2;
   const cols = isFormulaCol.length;
@@ -2312,7 +2814,7 @@ function getNextRowInColA(values) {
 async function withSheetWriteLock(lockKey, task) {
   const prev = writeMutexChains.get(lockKey) || Promise.resolve();
   const next = prev.catch(() => void 0).then(task);
-  const tracked = next.finally(() => {
+  const tracked = next.catch(() => void 0).finally(() => {
     if (writeMutexChains.get(lockKey) === tracked) {
       writeMutexChains.delete(lockKey);
     }
@@ -2321,55 +2823,74 @@ async function withSheetWriteLock(lockKey, task) {
   return next;
 }
 async function getSheetWriteSchema(spreadsheetId, actualTab, requestedSheetName, token, respectActualFormulasOnly = false) {
-  const cacheKey = `${spreadsheetId}::${actualTab}`;
-  const cached = sheetWriteSchemaCache.get(cacheKey);
-  if (cached && Date.now() - cached.fetchedAt < SCHEMA_CACHE_TTL_MS) {
-    return {
-      headers: cached.headers,
-      isFormulaCol: respectActualFormulasOnly ? cached.actualFormulaCol : cached.managedFormulaCol
-    };
-  }
-  const range12 = encodeURIComponent(`${quoteA1Sheet(actualTab)}!1:2`);
-  const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
-    spreadsheetId
-  )}/values/${range12}?valueRenderOption=FORMULA&majorDimension=ROWS`;
-  const res = await fetchWithRetry(
-    url,
-    {
-      method: "GET",
-      headers: { Accept: "application/json", Authorization: `Bearer ${token}` }
-    },
-    { timeoutMs: SHEETS_API_TIMEOUT_MS, retries: 2, baseDelayMs: 200 }
-  );
-  if (res.status === 401) {
+  const quoted = quoteA1Sheet(actualTab);
+  const range11 = encodeURIComponent(`${quoted}!1:1`);
+  const range12 = encodeURIComponent(`${quoted}!1:2`);
+  const [resDisplay, resFormula] = await Promise.all([
+    fetchWithRetry(
+      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+        spreadsheetId
+      )}/values/${range11}?valueRenderOption=UNFORMATTED_VALUE&majorDimension=ROWS`,
+      {
+        method: "GET",
+        headers: { Accept: "application/json", Authorization: `Bearer ${token}` }
+      },
+      { timeoutMs: SHEETS_API_TIMEOUT_MS, initialTimeoutMs: 8e3, retries: 2, retryOnTimeout: true, baseDelayMs: 200 }
+    ),
+    fetchWithRetry(
+      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+        spreadsheetId
+      )}/values/${range12}?valueRenderOption=FORMULA&majorDimension=ROWS`,
+      {
+        method: "GET",
+        headers: { Accept: "application/json", Authorization: `Bearer ${token}` }
+      },
+      { timeoutMs: SHEETS_API_TIMEOUT_MS, initialTimeoutMs: 8e3, retries: 2, retryOnTimeout: true, baseDelayMs: 200 }
+    )
+  ]);
+  if (resDisplay.status === 401 || resFormula.status === 401) {
     invalidateSheetsAccessTokenCache();
     return null;
   }
-  if (!res.ok) {
+  if (!resFormula.ok) {
     return null;
   }
-  const json = await res.json();
-  const rows = Array.isArray(json?.values) ? json.values : [];
-  const rawHeaders = Array.isArray(rows[0]) ? rows[0] : [];
-  const row2 = Array.isArray(rows[1]) ? rows[1] : [];
-  const headers = rawHeaders.map((h) => String(h ?? "").trim());
-  if (headers.length === 0 || headers.every((h) => !h)) {
+  const jsonFormula = await resFormula.json();
+  const jsonDisplay = resDisplay.ok ? await resDisplay.json().catch(() => ({})) : {};
+  const formulaRows = Array.isArray(jsonFormula?.values) ? jsonFormula.values : [];
+  const displayRows = Array.isArray(jsonDisplay?.values) ? jsonDisplay.values : [];
+  const rawHeaders = Array.isArray(formulaRows[0]) ? formulaRows[0] : [];
+  const row2 = Array.isArray(formulaRows[1]) ? formulaRows[1] : [];
+  const displayRow1 = Array.isArray(displayRows[0]) ? displayRows[0] : [];
+  const colCount = Math.max(rawHeaders.length, displayRow1.length);
+  if (colCount === 0) {
     return null;
   }
-  const actualFormulaCol = headers.map((_header, idx) => {
-    const f1 = String(rawHeaders[idx] ?? "");
-    const f2 = String(row2[idx] ?? "");
-    return f1.startsWith("=") || f2.startsWith("=");
-  });
+  const headers = [];
+  const actualFormulaCol = [];
+  for (let idx = 0; idx < colCount; idx++) {
+    const f1 = String(rawHeaders[idx] ?? "").trim();
+    const f2 = String(row2[idx] ?? "").trim();
+    const u1 = String(displayRow1[idx] ?? "").trim();
+    let resolvedHeader = u1 && !u1.startsWith("#") ? u1 : "";
+    if (!resolvedHeader) {
+      if (f1.startsWith("=")) {
+        resolvedHeader = extractHeaderLabelFromFormula(f1) || f1;
+      } else {
+        resolvedHeader = f1;
+      }
+    }
+    headers.push(resolvedHeader);
+    const isDirectFormula = f1.startsWith("=") || f2.startsWith("=");
+    const isSpilledRow1Header = f1 === "" && u1 !== "";
+    actualFormulaCol.push(isDirectFormula || isSpilledRow1Header);
+  }
+  if (headers.every((h) => !h)) {
+    return null;
+  }
   const managedFormulaCol = headers.map(
     (header, idx) => actualFormulaCol[idx] || isFormulaManagedColumn(requestedSheetName, header) || isFormulaManagedColumn(actualTab, header)
   );
-  sheetWriteSchemaCache.set(cacheKey, {
-    headers,
-    actualFormulaCol,
-    managedFormulaCol,
-    fetchedAt: Date.now()
-  });
   return {
     headers,
     isFormulaCol: respectActualFormulasOnly ? actualFormulaCol : managedFormulaCol
@@ -2387,7 +2908,7 @@ async function readSheetValuesMatrix(spreadsheetId, actualTab, colCount, token) 
       method: "GET",
       headers: { Accept: "application/json", Authorization: `Bearer ${token}` }
     },
-    { timeoutMs: SHEETS_API_TIMEOUT_MS, retries: 2, baseDelayMs: 200 }
+    { timeoutMs: SHEETS_API_TIMEOUT_MS, initialTimeoutMs: 8500, retries: 2, retryOnTimeout: true, baseDelayMs: 200 }
   );
   if (res.status === 401) {
     invalidateSheetsAccessTokenCache();
@@ -2399,39 +2920,77 @@ async function readSheetValuesMatrix(spreadsheetId, actualTab, colCount, token) 
   const json = await res.json();
   return Array.isArray(json?.values) ? json.values : [];
 }
+async function readSingleSheetRow(spreadsheetId, actualTab, sheetRowNum, colCount, token) {
+  if (!Number.isInteger(sheetRowNum) || sheetRowNum < 2) return null;
+  const lastCol = colIndexToLetter(Math.max(0, colCount - 1));
+  const range = encodeURIComponent(`${quoteA1Sheet(actualTab)}!A${sheetRowNum}:${lastCol}${sheetRowNum}`);
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+    spreadsheetId
+  )}/values/${range}?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER&majorDimension=ROWS`;
+  const res = await fetchWithRetry(
+    url,
+    {
+      method: "GET",
+      headers: { Accept: "application/json", Authorization: `Bearer ${token}` }
+    },
+    { timeoutMs: SHEETS_API_TIMEOUT_MS, initialTimeoutMs: 8e3, retries: 2, retryOnTimeout: true, baseDelayMs: 200 }
+  );
+  if (res.status === 401) {
+    invalidateSheetsAccessTokenCache();
+    recordSheetsApiFallbackReason("Token OAuth Service Account ditolak (HTTP 401).");
+    return null;
+  }
+  if (!res.ok) {
+    recordSheetsApiFallbackReason(`Baca 1 baris Sheets API gagal (HTTP ${res.status}).`);
+    return null;
+  }
+  const json = await res.json();
+  const rows = Array.isArray(json?.values) ? json.values : [];
+  return Array.isArray(rows[0]) ? rows[0] : [];
+}
 async function batchUpdateValueRanges(spreadsheetId, data, token) {
   if (data.length === 0) return { ok: true };
   const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
     spreadsheetId
   )}/values:batchUpdate`;
-  const res = await fetchWithRetry(
-    url,
-    {
-      method: "POST",
-      headers: {
-        Accept: "application/json",
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`
+  const MAX_RANGES_PER_CALL = 600;
+  for (let offset = 0; offset < data.length; offset += MAX_RANGES_PER_CALL) {
+    const chunk = data.slice(offset, offset + MAX_RANGES_PER_CALL);
+    const res = await fetchWithRetry(
+      url,
+      {
+        method: "POST",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({
+          valueInputOption: "RAW",
+          data: chunk
+        })
       },
-      body: JSON.stringify({
-        valueInputOption: "RAW",
-        data
-      })
-    },
-    { timeoutMs: 12e3, retries: 2, baseDelayMs: 250 }
-  );
-  if (res.status === 401) {
-    invalidateSheetsAccessTokenCache();
-    return { fallback: true };
+      { timeoutMs: SHEETS_API_TIMEOUT_MS, initialTimeoutMs: 9e3, retries: 2, retryOnTimeout: true, baseDelayMs: 250 }
+    );
+    if (res.status === 401) {
+      invalidateSheetsAccessTokenCache();
+      recordSheetsApiFallbackReason("Token OAuth Service Account ditolak saat tulis (HTTP 401).");
+      return { fallback: true };
+    }
+    if (res.status === 403 || res.status === 404) {
+      recordSheetsApiFallbackReason(
+        res.status === 403 ? "Spreadsheet belum di-share sebagai Editor ke email Service Account atau Google Sheets API belum aktif (HTTP 403)." : "Spreadsheet tidak ditemukan untuk Service Account (HTTP 404)."
+      );
+      return { fallback: true };
+    }
+    if (!res.ok) {
+      const errTxt = await res.text().catch(() => "");
+      recordSheetsApiFallbackReason(`Sheets API batchUpdate HTTP ${res.status}`);
+      console.warn(`[Sheets API v4 Write] batchUpdate HTTP ${res.status}: ${errTxt.slice(0, 140)}`);
+      return { fallback: true };
+    }
   }
-  if (res.status === 403 || res.status === 404) {
-    return { fallback: true };
-  }
-  if (!res.ok) {
-    const errTxt = await res.text().catch(() => "");
-    console.warn(`[Sheets API v4 Write] batchUpdate HTTP ${res.status}: ${errTxt.slice(0, 140)}`);
-    return { fallback: true };
-  }
+  clearSheetsApiFallbackReason();
   return { ok: true };
 }
 async function deleteRowsViaBatchUpdate(spreadsheetId, sheetId, zeroBasedRowIndices, token) {
@@ -2475,7 +3034,7 @@ async function deleteRowsViaBatchUpdate(spreadsheetId, sheetId, zeroBasedRowIndi
       },
       body: JSON.stringify({ requests })
     },
-    { timeoutMs: 12e3, retries: 2, baseDelayMs: 250 }
+    { timeoutMs: SHEETS_API_TIMEOUT_MS, retries: 2, baseDelayMs: 250 }
   );
   if (res.status === 401) {
     invalidateSheetsAccessTokenCache();
@@ -2511,7 +3070,7 @@ async function atomicAppendColAReserveRows(spreadsheetId, actualTab, colAValues,
           values: colAValues.map((v) => [v])
         })
       },
-      12e3
+      SHEETS_API_TIMEOUT_MS
     );
     if (res.status === 429 && attempt < 2) {
       await res.text().catch(() => "");
@@ -2561,7 +3120,7 @@ function buildAppendRangesForMatrix(actualTab, startRow, matrix, isFormulaCol, s
   }
   return ranges;
 }
-function buildPartialRowUpdateRanges(actualTab, sheetRow, headers, isFormulaCol, rowObj) {
+function buildPartialRowUpdateRanges(actualTab, sheetRow, headers, isFormulaCol, rowObj, sheetName) {
   const ranges = [];
   const quotedTab = quoteA1Sheet(actualTab);
   const cols = headers.length;
@@ -2571,7 +3130,7 @@ function buildPartialRowUpdateRanges(actualTab, sheetRow, headers, isFormulaCol,
       c++;
       continue;
     }
-    const rawVal = getNormalizedValue(rowObj, headers[c]);
+    const rawVal = getNormalizedValue(rowObj, headers[c], sheetName);
     if (rawVal === void 0) {
       c++;
       continue;
@@ -2579,7 +3138,7 @@ function buildPartialRowUpdateRanges(actualTab, sheetRow, headers, isFormulaCol,
     const spanStart = c;
     const spanValues = [];
     while (c < cols && !isFormulaCol[c]) {
-      const nextVal = getNormalizedValue(rowObj, headers[c]);
+      const nextVal = getNormalizedValue(rowObj, headers[c], sheetName);
       if (nextVal === void 0) break;
       spanValues.push(formatWriteCellValue(nextVal));
       c++;
@@ -2594,12 +3153,282 @@ function buildPartialRowUpdateRanges(actualTab, sheetRow, headers, isFormulaCol,
   }
   return ranges;
 }
+
+// server/services/sheetsApiV4Write.ts
+async function resolveTargetRowIndex(ctx, targetId, rowObj, explicitRowNum) {
+  if (explicitRowNum >= 2) {
+    const singleRow = await readSingleSheetRow(
+      ctx.spreadsheetId,
+      ctx.actualTab,
+      explicitRowNum,
+      ctx.headers.length,
+      ctx.token
+    );
+    if (singleRow) {
+      const singleMatch = findRowIndexById(
+        [ctx.headers, singleRow],
+        ctx.headers,
+        targetId,
+        rowObj,
+        ctx.sheetName,
+        2
+      );
+      if (singleMatch === 1) {
+        return { rowIdx: explicitRowNum - 1 };
+      }
+    }
+  }
+  const values = await readSheetValuesMatrix(
+    ctx.spreadsheetId,
+    ctx.actualTab,
+    ctx.headers.length,
+    ctx.token
+  );
+  if (!values) return { fallback: true };
+  const rowIdx = findRowIndexById(
+    values,
+    ctx.headers,
+    targetId,
+    rowObj,
+    ctx.sheetName,
+    explicitRowNum
+  );
+  return { rowIdx };
+}
+async function executeUpdateAction(ctx, payload) {
+  const rowObj = payload || {};
+  const targetId = extractRecordId(rowObj);
+  const parsedHint = parseRowHintFromId(targetId);
+  const explicitRowNum = Number(rowObj._sheetRowNumber || parsedHint.rowNum || 0);
+  const resolved = await resolveTargetRowIndex(ctx, targetId, rowObj, explicitRowNum);
+  if ("fallback" in resolved) return null;
+  if (resolved.rowIdx === -1) {
+    throw new PortalConfigError(
+      "GAS_WRITE_ERROR",
+      `Baris data dengan ID "${targetId}" tidak ditemukan di sheet "${ctx.sheetName}". Segarkan tabel terlebih dahulu lalu coba simpan ulang.`,
+      502
+    );
+  }
+  const sheetRowNumber = resolved.rowIdx + 1;
+  const ranges = buildPartialRowUpdateRanges(
+    ctx.actualTab,
+    sheetRowNumber,
+    ctx.headers,
+    ctx.isFormulaCol,
+    rowObj,
+    ctx.sheetName
+  );
+  ctx.markMutated();
+  const writeRes = await batchUpdateValueRanges(ctx.spreadsheetId, ranges, ctx.token);
+  if ("fallback" in writeRes) {
+    return null;
+  }
+  return {
+    verified: true,
+    savedId: targetId || void 0,
+    sheetRowNumber,
+    savedAt: (/* @__PURE__ */ new Date()).toISOString()
+  };
+}
+async function executeDeleteAction(ctx, payload) {
+  if (typeof ctx.sheetId !== "number") return null;
+  const rowPayload = payload || {};
+  const deletedRowObj = rowPayload.deletedRow || rowPayload;
+  const targetId = String(
+    extractRecordId(rowPayload) || extractRecordId(deletedRowObj) || ""
+  ).trim();
+  const parsedHint = parseRowHintFromId(targetId);
+  const explicitRowNum = Number(
+    rowPayload._sheetRowNumber || deletedRowObj._sheetRowNumber || parsedHint.rowNum || 0
+  );
+  const resolved = await resolveTargetRowIndex(ctx, targetId, deletedRowObj, explicitRowNum);
+  if ("fallback" in resolved) return null;
+  if (resolved.rowIdx === -1) {
+    throw new PortalConfigError(
+      "GAS_WRITE_ERROR",
+      `Baris data yang akan dihapus (ID: "${targetId}") tidak ditemukan di sheet "${ctx.sheetName}".`,
+      502
+    );
+  }
+  ctx.markMutated();
+  const delRes = await deleteRowsViaBatchUpdate(
+    ctx.spreadsheetId,
+    ctx.sheetId,
+    [resolved.rowIdx],
+    ctx.token
+  );
+  if ("fallback" in delRes) {
+    return null;
+  }
+  return {
+    verified: true,
+    savedId: targetId || void 0,
+    sheetRowNumber: resolved.rowIdx + 1,
+    savedAt: (/* @__PURE__ */ new Date()).toISOString()
+  };
+}
+async function executeAppendAction(ctx, action, payload, values) {
+  const items = action === "IMPORT" ? Array.isArray(payload) ? payload : [] : [payload || {}];
+  if (items.length === 0) {
+    return {
+      verified: true,
+      savedAt: (/* @__PURE__ */ new Date()).toISOString()
+    };
+  }
+  const matrix = items.map(
+    (item) => ctx.headers.map((h) => {
+      const val = getNormalizedValue(item, h, ctx.sheetName);
+      return val !== void 0 ? formatWriteCellValue(val) : "";
+    })
+  );
+  const nextAppendRow = getNextAppendRowNonFormula(values, ctx.isFormulaCol);
+  const nextRowColA = getNextRowInColA(values);
+  const allColANonEmpty = !ctx.isFormulaCol[0] && matrix.every((row) => String(row[0] ?? "").trim() !== "");
+  let finalStartRow = nextAppendRow;
+  let usedAtomicAppend = false;
+  if (allColANonEmpty && nextRowColA === nextAppendRow) {
+    ctx.markMutated();
+    const reserved = await atomicAppendColAReserveRows(
+      ctx.spreadsheetId,
+      ctx.actualTab,
+      matrix.map((row) => row[0]),
+      ctx.token
+    );
+    if (reserved) {
+      finalStartRow = reserved.startRow;
+      usedAtomicAppend = true;
+    }
+  }
+  const ranges = buildAppendRangesForMatrix(
+    ctx.actualTab,
+    finalStartRow,
+    matrix,
+    ctx.isFormulaCol,
+    usedAtomicAppend ? 1 : 0
+  );
+  ctx.markMutated();
+  const writeRes = await batchUpdateValueRanges(ctx.spreadsheetId, ranges, ctx.token);
+  if ("fallback" in writeRes) {
+    if (usedAtomicAppend) {
+      throw new PortalConfigError(
+        "GAS_WRITE_FAILED",
+        `Gagal melengkapi seluruh kolom baris baru di [${ctx.sheetName}]. Silakan segarkan tabel untuk memeriksa baris #${finalStartRow} lalu ulangi.`,
+        502
+      );
+    }
+    return null;
+  }
+  const firstId = extractRecordId(items[0]) || String(matrix[0]?.[0] ?? "").trim();
+  return {
+    verified: true,
+    savedId: firstId || void 0,
+    sheetRowNumber: finalStartRow,
+    savedAt: (/* @__PURE__ */ new Date()).toISOString()
+  };
+}
+async function executeBulkDeleteAction(ctx, payload, values) {
+  if (typeof ctx.sheetId !== "number") return null;
+  const ids = Array.isArray(payload?.ids) ? payload.ids : [];
+  const deletedRows = Array.isArray(payload?.deletedRows) ? payload.deletedRows : [];
+  const rowIndices = /* @__PURE__ */ new Set();
+  for (const rowObj of deletedRows) {
+    const idx = findRowIndexById(
+      values,
+      ctx.headers,
+      extractRecordId(rowObj),
+      rowObj,
+      ctx.sheetName,
+      rowObj?._sheetRowNumber
+    );
+    if (idx >= 1) rowIndices.add(idx);
+  }
+  for (const rawId of ids) {
+    const idx = findRowIndexById(values, ctx.headers, String(rawId), null, ctx.sheetName, 0);
+    if (idx >= 1) rowIndices.add(idx);
+  }
+  if (rowIndices.size === 0 && (ids.length > 0 || deletedRows.length > 0)) {
+    throw new PortalConfigError(
+      "GAS_WRITE_ERROR",
+      `Baris yang dipilih tidak ditemukan di sheet "${ctx.sheetName}". Segarkan tabel lalu coba lagi.`,
+      502
+    );
+  }
+  ctx.markMutated();
+  const delRes = await deleteRowsViaBatchUpdate(
+    ctx.spreadsheetId,
+    ctx.sheetId,
+    Array.from(rowIndices),
+    ctx.token
+  );
+  if ("fallback" in delRes) {
+    return null;
+  }
+  return {
+    verified: true,
+    savedAt: (/* @__PURE__ */ new Date()).toISOString()
+  };
+}
+async function executeBulkUpdateAction(ctx, payload, values) {
+  const updatedRows = Array.isArray(payload) ? payload : Array.isArray(payload?.updatedRows) ? payload.updatedRows : Array.isArray(payload?.rows) ? payload.rows : [];
+  const allRanges = [];
+  const missingIds = [];
+  let lastRowNum;
+  for (const rowObj of updatedRows) {
+    if (!rowObj || typeof rowObj !== "object") continue;
+    const targetId = extractRecordId(rowObj);
+    const rowIdx = findRowIndexById(
+      values,
+      ctx.headers,
+      targetId,
+      rowObj,
+      ctx.sheetName,
+      rowObj._sheetRowNumber
+    );
+    if (rowIdx === -1) {
+      missingIds.push(targetId || "(tanpa ID)");
+      continue;
+    }
+    const sheetRowNumber = rowIdx + 1;
+    lastRowNum = sheetRowNumber;
+    allRanges.push(
+      ...buildPartialRowUpdateRanges(
+        ctx.actualTab,
+        sheetRowNumber,
+        ctx.headers,
+        ctx.isFormulaCol,
+        rowObj,
+        ctx.sheetName
+      )
+    );
+  }
+  if (missingIds.length > 0) {
+    throw new PortalConfigError(
+      "GAS_WRITE_ERROR",
+      `${missingIds.length} baris tidak ditemukan di sheet "${ctx.sheetName}" (${missingIds.slice(0, 3).join(", ")}). Segarkan tabel terlebih dahulu agar pembaruan seragam tersimpan penuh.`,
+      502
+    );
+  }
+  ctx.markMutated();
+  const writeRes = await batchUpdateValueRanges(ctx.spreadsheetId, allRanges, ctx.token);
+  if ("fallback" in writeRes) {
+    return null;
+  }
+  return {
+    verified: true,
+    sheetRowNumber: lastRowNum,
+    savedAt: (/* @__PURE__ */ new Date()).toISOString()
+  };
+}
 async function tryWriteSheetViaApiV4(spreadsheetId, sheetName, action, payload, options) {
   if (action !== "CREATE" && action !== "UPDATE" && action !== "BULK_UPDATE" && action !== "IMPORT" && action !== "DELETE" && action !== "BULK_DELETE") {
     return null;
   }
   const auth = await resolveGoogleSheetsWriteAuth();
   if (!auth) return null;
+  let hasMutatedSheet = false;
+  const markMutated = () => {
+    hasMutatedSheet = true;
+  };
   try {
     const meta = await getSpreadsheetMetadataViaApiV4(spreadsheetId, auth, false);
     const actualTab = resolveActualTabName(sheetName, meta.tabNames);
@@ -2615,220 +3444,64 @@ async function tryWriteSheetViaApiV4(spreadsheetId, sheetName, action, payload, 
         Boolean(options?.respectActualFormulasOnly)
       );
       if (!schema) return null;
-      const { headers, isFormulaCol } = schema;
-      const values = await readSheetValuesMatrix(spreadsheetId, actualTab, headers.length, auth.token);
-      if (!values) return null;
-      if (action === "CREATE" || action === "IMPORT") {
-        const items = action === "IMPORT" ? Array.isArray(payload) ? payload : [] : [payload || {}];
-        if (items.length === 0) {
-          return {
-            verified: true,
-            savedAt: (/* @__PURE__ */ new Date()).toISOString()
-          };
-        }
-        const matrix = items.map(
-          (item) => headers.map((h) => {
-            const val = getNormalizedValue(item, h);
-            return val !== void 0 ? formatWriteCellValue(val) : "";
-          })
+      const headers = [...schema.headers];
+      const isFormulaCol = [...schema.isFormulaCol];
+      if ((sheetName === "Monitoring_5_Tahap" || sheetName.startsWith("Monitoring_")) && (action === "CREATE" || action === "IMPORT" || action === "UPDATE" || action === "BULK_UPDATE")) {
+        const existingNorms = new Set(headers.map((h) => normalizeKey(h)));
+        const optionalVerificationHeaders = ["Verifikasi_Kakomli", "Verifikasi_Hubin"];
+        const missingHeaders = optionalVerificationHeaders.filter(
+          (h) => !existingNorms.has(normalizeKey(h))
         );
-        const nextAppendRow = getNextAppendRowNonFormula(values, isFormulaCol);
-        const nextRowColA = getNextRowInColA(values);
-        const allColANonEmpty = !isFormulaCol[0] && matrix.every((row) => String(row[0] ?? "").trim() !== "");
-        let finalStartRow = nextAppendRow;
-        let usedAtomicAppend = false;
-        if (allColANonEmpty && nextRowColA === nextAppendRow) {
-          const reserved = await atomicAppendColAReserveRows(
+        if (missingHeaders.length > 0) {
+          const startColIdx = headers.length;
+          const endColIdx = startColIdx + missingHeaders.length - 1;
+          const headerRange = `${quoteA1Sheet(actualTab)}!${colIndexToLetter(startColIdx)}1:${colIndexToLetter(endColIdx)}1`;
+          const hdrRes = await batchUpdateValueRanges(
             spreadsheetId,
-            actualTab,
-            matrix.map((row) => row[0]),
+            [{ range: headerRange, values: [missingHeaders] }],
             auth.token
           );
-          if (reserved) {
-            finalStartRow = reserved.startRow;
-            usedAtomicAppend = true;
+          if (!("fallback" in hdrRes)) {
+            missingHeaders.forEach((h) => {
+              headers.push(h);
+              isFormulaCol.push(false);
+            });
           }
         }
-        const ranges = buildAppendRangesForMatrix(
-          actualTab,
-          finalStartRow,
-          matrix,
-          isFormulaCol,
-          usedAtomicAppend ? 1 : 0
-        );
-        const writeRes2 = await batchUpdateValueRanges(spreadsheetId, ranges, auth.token);
-        if ("fallback" in writeRes2) {
-          if (usedAtomicAppend) {
-            throw new PortalConfigError(
-              "GAS_WRITE_FAILED",
-              `Gagal melengkapi seluruh kolom baris baru di [${sheetName}]. Silakan segarkan tabel untuk memeriksa baris #${finalStartRow} lalu ulangi.`,
-              502
-            );
-          }
-          return null;
-        }
-        const firstId = extractRecordId(items[0]) || String(matrix[0]?.[0] ?? "").trim();
-        return {
-          verified: true,
-          savedId: firstId || void 0,
-          sheetRowNumber: finalStartRow,
-          savedAt: (/* @__PURE__ */ new Date()).toISOString()
-        };
       }
-      if (action === "UPDATE") {
-        const rowObj = payload || {};
-        const targetId = extractRecordId(rowObj);
-        const explicitRowNum = Number(rowObj._sheetRowNumber || 0);
-        const rowIdx = findRowIndexById(values, headers, targetId, rowObj, sheetName, explicitRowNum);
-        if (rowIdx === -1) {
-          throw new PortalConfigError(
-            "GAS_WRITE_ERROR",
-            `Baris data dengan ID "${targetId}" tidak ditemukan di sheet "${sheetName}". Segarkan tabel terlebih dahulu lalu coba simpan ulang.`,
-            502
-          );
-        }
-        const sheetRowNumber = rowIdx + 1;
-        const ranges = buildPartialRowUpdateRanges(
-          actualTab,
-          sheetRowNumber,
-          headers,
-          isFormulaCol,
-          rowObj
-        );
-        const writeRes2 = await batchUpdateValueRanges(spreadsheetId, ranges, auth.token);
-        if ("fallback" in writeRes2) {
-          return null;
-        }
-        return {
-          verified: true,
-          savedId: targetId || void 0,
-          sheetRowNumber,
-          savedAt: (/* @__PURE__ */ new Date()).toISOString()
-        };
-      }
-      if (action === "DELETE") {
-        const sheetId = meta.sheetIds[actualTab];
-        if (typeof sheetId !== "number") return null;
-        const rowPayload = payload || {};
-        const deletedRowObj = rowPayload.deletedRow || rowPayload;
-        const targetId = String(
-          extractRecordId(rowPayload) || extractRecordId(deletedRowObj) || ""
-        ).trim();
-        const explicitRowNum = Number(
-          rowPayload._sheetRowNumber || deletedRowObj._sheetRowNumber || 0
-        );
-        const rowIdx = findRowIndexById(
-          values,
-          headers,
-          targetId,
-          deletedRowObj,
-          sheetName,
-          explicitRowNum
-        );
-        if (rowIdx === -1) {
-          throw new PortalConfigError(
-            "GAS_WRITE_ERROR",
-            `Baris data yang akan dihapus (ID: "${targetId}") tidak ditemukan di sheet "${sheetName}".`,
-            502
-          );
-        }
-        const delRes = await deleteRowsViaBatchUpdate(spreadsheetId, sheetId, [rowIdx], auth.token);
-        if ("fallback" in delRes) {
-          return null;
-        }
-        return {
-          verified: true,
-          savedId: targetId || void 0,
-          sheetRowNumber: rowIdx + 1,
-          savedAt: (/* @__PURE__ */ new Date()).toISOString()
-        };
+      const ctx = {
+        spreadsheetId,
+        actualTab,
+        sheetName,
+        token: auth.token,
+        headers,
+        isFormulaCol,
+        sheetId: meta.sheetIds[actualTab],
+        markMutated
+      };
+      if (action === "UPDATE") return executeUpdateAction(ctx, payload);
+      if (action === "DELETE") return executeDeleteAction(ctx, payload);
+      const values = await readSheetValuesMatrix(
+        spreadsheetId,
+        actualTab,
+        headers.length,
+        auth.token
+      );
+      if (!values) return null;
+      if (action === "CREATE" || action === "IMPORT") {
+        return executeAppendAction(ctx, action, payload, values);
       }
       if (action === "BULK_DELETE") {
-        const sheetId = meta.sheetIds[actualTab];
-        if (typeof sheetId !== "number") return null;
-        const ids = Array.isArray(payload?.ids) ? payload.ids : [];
-        const deletedRows = Array.isArray(payload?.deletedRows) ? payload.deletedRows : [];
-        const rowIndices = /* @__PURE__ */ new Set();
-        for (const rowObj of deletedRows) {
-          const idx = findRowIndexById(
-            values,
-            headers,
-            extractRecordId(rowObj),
-            rowObj,
-            sheetName,
-            rowObj?._sheetRowNumber
-          );
-          if (idx >= 1) rowIndices.add(idx);
-        }
-        for (const rawId of ids) {
-          const idx = findRowIndexById(values, headers, String(rawId), null, sheetName, 0);
-          if (idx >= 1) rowIndices.add(idx);
-        }
-        if (rowIndices.size === 0 && (ids.length > 0 || deletedRows.length > 0)) {
-          throw new PortalConfigError(
-            "GAS_WRITE_ERROR",
-            `Baris yang dipilih tidak ditemukan di sheet "${sheetName}". Segarkan tabel lalu coba lagi.`,
-            502
-          );
-        }
-        const delRes = await deleteRowsViaBatchUpdate(
-          spreadsheetId,
-          sheetId,
-          Array.from(rowIndices),
-          auth.token
-        );
-        if ("fallback" in delRes) {
-          return null;
-        }
-        return {
-          verified: true,
-          savedAt: (/* @__PURE__ */ new Date()).toISOString()
-        };
+        return executeBulkDeleteAction(ctx, payload, values);
       }
-      const updatedRows = Array.isArray(payload) ? payload : Array.isArray(payload?.updatedRows) ? payload.updatedRows : Array.isArray(payload?.rows) ? payload.rows : [];
-      const allRanges = [];
-      const missingIds = [];
-      let lastRowNum;
-      for (const rowObj of updatedRows) {
-        if (!rowObj || typeof rowObj !== "object") continue;
-        const targetId = extractRecordId(rowObj);
-        const rowIdx = findRowIndexById(
-          values,
-          headers,
-          targetId,
-          rowObj,
-          sheetName,
-          rowObj._sheetRowNumber
-        );
-        if (rowIdx === -1) {
-          missingIds.push(targetId || "(tanpa ID)");
-          continue;
-        }
-        const sheetRowNumber = rowIdx + 1;
-        lastRowNum = sheetRowNumber;
-        allRanges.push(
-          ...buildPartialRowUpdateRanges(actualTab, sheetRowNumber, headers, isFormulaCol, rowObj)
-        );
-      }
-      if (missingIds.length > 0) {
-        throw new PortalConfigError(
-          "GAS_WRITE_ERROR",
-          `${missingIds.length} baris tidak ditemukan di sheet "${sheetName}" (${missingIds.slice(0, 3).join(", ")}). Segarkan tabel terlebih dahulu agar pembaruan seragam tersimpan penuh.`,
-          502
-        );
-      }
-      const writeRes = await batchUpdateValueRanges(spreadsheetId, allRanges, auth.token);
-      if ("fallback" in writeRes) {
-        return null;
-      }
-      return {
-        verified: true,
-        sheetRowNumber: lastRowNum,
-        savedAt: (/* @__PURE__ */ new Date()).toISOString()
-      };
+      return executeBulkUpdateAction(ctx, payload, values);
     });
   } catch (err) {
     if (err instanceof PortalConfigError) {
+      if (err.code === "GAS_TIMEOUT" && !hasMutatedSheet) {
+        console.warn("[Sheets API v4 Write] Pre-write timeout, fallback to GAS:", err.message);
+        return null;
+      }
       throw err;
     }
     console.warn("[Sheets API v4 Write] Fallback to GAS:", err?.message);
@@ -2837,6 +3510,10 @@ async function tryWriteSheetViaApiV4(spreadsheetId, sheetName, action, payload, 
 }
 
 // server/services/gasHttpTransport.ts
+var ALLOWED_GAS_HOSTNAMES = /* @__PURE__ */ new Set([
+  "script.google.com",
+  "script.googleusercontent.com"
+]);
 function validateGasUrl(rawUrl) {
   const trimmed = normalizeServerGasUrl(rawUrl);
   if (!trimmed) {
@@ -2845,35 +3522,53 @@ function validateGasUrl(rawUrl) {
       "Endpoint URL Cloud Server belum diatur oleh Admin Hubin untuk akses portal publik."
     );
   }
-  if (!/^https?:\/\//i.test(trimmed)) {
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
     throw new PortalConfigError(
       "GAS_INVALID_URL",
-      "Endpoint URL Cloud Server tidak valid. Harus diawali https://...",
-      502
+      "Endpoint URL Cloud Server tidak valid. Harus berupa URL https://script.google.com/.../exec",
+      400
     );
   }
-  if (/script\.google\.com\/home\/projects\//i.test(trimmed) || /\/edit(\?|$|#)/i.test(trimmed)) {
+  if (parsed.protocol !== "https:" || parsed.username || parsed.password) {
+    throw new PortalConfigError(
+      "GAS_INVALID_URL",
+      "Endpoint URL Cloud Server harus menggunakan protokol HTTPS resmi tanpa kredensial.",
+      400
+    );
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (!ALLOWED_GAS_HOSTNAMES.has(host)) {
+    throw new PortalConfigError(
+      "GAS_INVALID_URL",
+      "Host Endpoint Cloud Server tidak diizinkan. Hanya domain resmi script.google.com yang diperbolehkan.",
+      400
+    );
+  }
+  if (/script\.google\.com\/home\/projects\//i.test(trimmed) || /\/edit(\?|$|#)/i.test(parsed.pathname)) {
     throw new PortalConfigError(
       "GAS_INVALID_URL",
       'Link yang ditempel adalah link editor (/edit), bukan Endpoint URL aktif. Klik Deploy -> New deployment -> pilih Web app -> salin URL "/exec".',
-      502
+      400
     );
   }
-  if (/\/dev(\?|$)/i.test(trimmed)) {
+  if (/\/dev$/i.test(parsed.pathname)) {
     throw new PortalConfigError(
       "GAS_INVALID_URL",
       'Endpoint URL masih menggunakan "/dev" yang memerlukan login internal. Gunakan URL deployment resmi yang berakhiran "/exec" dengan akses publik.',
-      502
+      400
     );
   }
-  if (/script\.google\.com/i.test(trimmed) && !/\/exec(\?|$)/i.test(trimmed)) {
+  if (host === "script.google.com" && !/\/exec$/i.test(parsed.pathname)) {
     throw new PortalConfigError(
       "GAS_INVALID_URL",
       'Endpoint URL Cloud Server harus berakhiran "/exec". Salin ulang URL resmi dari Konfigurasi Server.',
-      502
+      400
     );
   }
-  return trimmed;
+  return parsed.toString();
 }
 function parseGasJsonSafely(rawText, sheetName, status) {
   const trimmed = String(rawText || "").trim();
@@ -2949,7 +3644,8 @@ async function fetchLiveSheetViaGas(sheetName, forceRefresh = false) {
     }
     const gasUrl = validateGasUrl(config.gasDeployUrl);
     const separator = gasUrl.includes("?") ? "&" : "?";
-    const freshSuffix = forceRefresh ? `&fresh=1&_ts=${Date.now()}` : "";
+    const bypassGasCache = forceRefresh || wasRecentlyV4Written(config.spreadsheetId, sheetName);
+    const freshSuffix = bypassGasCache ? `&fresh=1&_ts=${Date.now()}` : "";
     const targetUrl = `${gasUrl}${separator}sheet=${encodeURIComponent(
       sheetName
     )}&year=${encodeURIComponent(config.activeYear)}&spreadsheetId=${encodeURIComponent(
@@ -2964,7 +3660,7 @@ async function fetchLiveSheetViaGas(sheetName, forceRefresh = false) {
           headers: { Accept: "application/json" },
           redirect: "follow"
         },
-        { timeoutMs: GAS_FETCH_TIMEOUT_MS, retries: 2, baseDelayMs: 300 }
+        { timeoutMs: GAS_FETCH_TIMEOUT_MS, initialTimeoutMs: 8500, retries: 2, retryOnTimeout: true, baseDelayMs: 300 }
       );
     } catch (err) {
       if (err instanceof PortalConfigError) throw err;
@@ -3067,7 +3763,8 @@ async function fetchBatchSheetsViaGas(sheetNames, optionalSheets = /* @__PURE__ 
   if (missingSheets.length > 1) {
     try {
       const separator = gasUrl.includes("?") ? "&" : "?";
-      const freshSuffix = forceRefresh ? `&fresh=1&_ts=${Date.now()}` : "";
+      const bypassGasBatchCache = forceRefresh || missingSheets.some((n) => wasRecentlyV4Written(config.spreadsheetId, n));
+      const freshSuffix = bypassGasBatchCache ? `&fresh=1&_ts=${Date.now()}` : "";
       const batchUrl = `${gasUrl}${separator}action=BATCH_GET&sheets=${encodeURIComponent(
         missingSheets.join(",")
       )}&year=${encodeURIComponent(config.activeYear)}&spreadsheetId=${encodeURIComponent(
@@ -3080,7 +3777,7 @@ async function fetchBatchSheetsViaGas(sheetNames, optionalSheets = /* @__PURE__ 
           headers: { Accept: "application/json" },
           redirect: "follow"
         },
-        { timeoutMs: GAS_FETCH_TIMEOUT_MS, retries: 2, baseDelayMs: 300 }
+        { timeoutMs: 22e3, retries: 1, retryOnTimeout: true, baseDelayMs: 300 }
       );
       if (gasRes.ok) {
         const rawText = await gasRes.text();
@@ -3182,18 +3879,25 @@ async function writeLiveSheetViaGas(sheetName, action, payload, options) {
     { respectActualFormulasOnly: Boolean(options?.preserveDisplayColumnsForNonFormula) }
   );
   if (apiV4WriteReceipt) {
+    markSheetV4Written(config.spreadsheetId, sheetName);
     invalidateSheetCacheEntry(config.spreadsheetId, sheetName);
     if (sheetName === "Master_Siswa_XI" || sheetName === "Master_Siswa") {
       siswaIndexCache.delete(config.spreadsheetId);
+      markSheetV4Written(config.spreadsheetId, "Master_Siswa_XI");
+      markSheetV4Written(config.spreadsheetId, "Master_Siswa");
       invalidateSheetCacheEntry(config.spreadsheetId, "Master_Siswa_XI");
       invalidateSheetCacheEntry(config.spreadsheetId, "Master_Siswa");
     }
     if (sheetName === "data_plotting" || sheetName === "Plotting_Pemberangkatan" || sheetName === "Nilai_Dan_Sertifikat") {
+      markSheetV4Written(config.spreadsheetId, "data_plotting");
+      markSheetV4Written(config.spreadsheetId, "Plotting_Pemberangkatan");
+      markSheetV4Written(config.spreadsheetId, "Nilai_Dan_Sertifikat");
       invalidateSheetCacheEntry(config.spreadsheetId, "data_plotting");
       invalidateSheetCacheEntry(config.spreadsheetId, "Plotting_Pemberangkatan");
       invalidateSheetCacheEntry(config.spreadsheetId, "Nilai_Dan_Sertifikat");
     }
     for (const dep of getDependentSheets(sheetName)) {
+      markSheetV4Written(config.spreadsheetId, dep);
       invalidateSheetCacheEntry(config.spreadsheetId, dep);
     }
     return apiV4WriteReceipt;
@@ -3350,7 +4054,7 @@ var DEFAULT_ADMIN_SEED = [
   {
     id: "AKN-SUPERADMIN",
     username: "superadmin",
-    defaultPassword: "SuperAdmin@2026",
+    passwordHash: "scrypt$superadmin_scrypt_2026$22101a429cd212c10cfd958e3a20f001cc9a663d1ea15ed8113885f3123c65e5",
     role: "SuperAdmin",
     namaLengkap: "Super Admin Sistem",
     jabatan: ROLE_TITLE_MAP.SuperAdmin
@@ -3358,7 +4062,7 @@ var DEFAULT_ADMIN_SEED = [
   {
     id: "AKN-HUBIN",
     username: "hubin",
-    defaultPassword: "Hubin@2026",
+    passwordHash: "scrypt$hubin_scrypt_2026$51554b6e27e32d0fbbd86ffaecf7480d771a054977776927949cfdbfe08f6d59",
     role: "Hubin",
     namaLengkap: "Admin Pokja Hubin",
     jabatan: ROLE_TITLE_MAP.Hubin
@@ -3366,7 +4070,7 @@ var DEFAULT_ADMIN_SEED = [
   {
     id: "AKN-KEPSEK",
     username: "kepsek",
-    defaultPassword: "Kepsek@2026",
+    passwordHash: "scrypt$kepsek_scrypt_2026$9c000b011675a50af38950058b64d84e9689303d280d569b9f3c4639f57b7c3f",
     role: "Kepsek",
     namaLengkap: "Kepala Sekolah",
     jabatan: ROLE_TITLE_MAP.Kepsek
@@ -3374,7 +4078,7 @@ var DEFAULT_ADMIN_SEED = [
   {
     id: "AKN-WAKA",
     username: "waka",
-    defaultPassword: "Waka@2026",
+    passwordHash: "scrypt$waka_scrypt_2026$b8dd167367c8dbfcb73a943b1ab0b19dd846e83f70d5551f30ce4800a1c0fa36",
     role: "Waka",
     namaLengkap: "Waka Bidang Hubin",
     jabatan: ROLE_TITLE_MAP.Waka
@@ -3382,7 +4086,7 @@ var DEFAULT_ADMIN_SEED = [
   {
     id: "AKN-POKJA",
     username: "pokja",
-    defaultPassword: "Pokja@2026",
+    passwordHash: "scrypt$pokja_scrypt_2026$e60059b899a46fd71f325a078a5fd85896a20ffae7a60b1048742c16c123b1cf",
     role: "Pokja",
     namaLengkap: "Staf Pokja Hubin",
     jabatan: ROLE_TITLE_MAP.Pokja
@@ -3390,23 +4094,47 @@ var DEFAULT_ADMIN_SEED = [
   {
     id: "AKN-KAKOMLI",
     username: "kakomli",
-    defaultPassword: "Kakomli@2026",
+    passwordHash: "scrypt$kakomli_scrypt_2026$98146e59cc0f786798f5c15bd4bfe6b331f67b7bf8c0512d59752119a1a92530",
     role: "Kakomli",
     namaLengkap: "Ketua Kompetensi Keahlian",
     jabatan: ROLE_TITLE_MAP.Kakomli
   }
 ];
+var ADMIN_SESSION_COOKIE_NAME = "hubin_session";
+var SAFE_HTTP_METHODS = /* @__PURE__ */ new Set(["GET", "HEAD", "OPTIONS"]);
+var FIRESTORE_ALLOWED_ADMIN_ROLES = /* @__PURE__ */ new Set(["Hubin", "Kepsek", "Waka", "Pokja", "Kakomli"]);
+var ephemeralProcessSecret = null;
 function getSessionSecret() {
-  return process.env.SESSION_SECRET || crypto3.createHash("sha256").update(`${firebaseCfg.projectId}:${firebaseCfg.apiKey}:hubin-sterida-session-v1`).digest("hex");
+  const configured = String(process.env.SESSION_SECRET || "").trim();
+  if (configured.length >= 16) {
+    return configured;
+  }
+  if (!ephemeralProcessSecret) {
+    ephemeralProcessSecret = crypto3.randomBytes(32).toString("hex");
+  }
+  return ephemeralProcessSecret;
 }
 function hashPasswordServer(plainPassword, customSalt) {
-  const salt = customSalt || crypto3.randomBytes(12).toString("hex");
-  const digest = crypto3.createHash("sha256").update(`${salt}:${plainPassword}`).digest("hex");
-  return `sha256$${salt}$${digest}`;
+  const salt = customSalt || crypto3.randomBytes(16).toString("hex");
+  const digest = crypto3.scryptSync(plainPassword, salt, 32).toString("hex");
+  return `scrypt$${salt}$${digest}`;
 }
 function verifyPasswordServer(plainPassword, storedHash) {
   const trimmed = String(storedHash || "").trim();
-  if (!trimmed) return false;
+  if (!trimmed || !plainPassword) return false;
+  if (trimmed.startsWith("scrypt$")) {
+    const parts = trimmed.split("$");
+    if (parts.length !== 3) return false;
+    const [, salt, expectedHex] = parts;
+    if (!salt || !expectedHex) return false;
+    try {
+      const actualBuf = crypto3.scryptSync(plainPassword, salt, 32);
+      const expectedBuf = Buffer.from(expectedHex, "hex");
+      return actualBuf.length === expectedBuf.length && crypto3.timingSafeEqual(actualBuf, expectedBuf);
+    } catch {
+      return false;
+    }
+  }
   if (trimmed.startsWith("sha256$")) {
     const parts = trimmed.split("$");
     if (parts.length !== 3) return false;
@@ -3416,7 +4144,7 @@ function verifyPasswordServer(plainPassword, storedHash) {
     const b = Buffer.from(expectedHex, "utf8");
     return a.length === b.length && crypto3.timingSafeEqual(a, b);
   }
-  return plainPassword === trimmed;
+  return false;
 }
 function signAdminSessionToken(payload) {
   const full = {
@@ -3448,12 +4176,68 @@ function verifyAdminSessionToken(token) {
     return null;
   }
 }
+function buildAdminSessionCookieHeader(req, token, maxAgeSeconds = 86400) {
+  const forwardedProto = String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim().toLowerCase();
+  const isHttps = Boolean(req.secure || forwardedProto === "https");
+  const cookieAttrs = [
+    `${ADMIN_SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    "Path=/",
+    "HttpOnly",
+    `Max-Age=${Math.max(0, Math.floor(maxAgeSeconds))}`,
+    isHttps ? "SameSite=None; Secure; Partitioned" : "SameSite=Lax"
+  ];
+  return cookieAttrs.join("; ");
+}
+function extractCookieToken(req) {
+  const rawCookie = String(req.headers.cookie || "");
+  if (!rawCookie) return null;
+  const pairs = rawCookie.split(";");
+  for (const pair of pairs) {
+    const eqIdx = pair.indexOf("=");
+    if (eqIdx <= 0) continue;
+    const name = pair.slice(0, eqIdx).trim();
+    if (name === ADMIN_SESSION_COOKIE_NAME) {
+      const val = pair.slice(eqIdx + 1).trim();
+      try {
+        return decodeURIComponent(val);
+      } catch {
+        return val;
+      }
+    }
+  }
+  return null;
+}
+function assertCsrfForCookieMutation(req) {
+  if (SAFE_HTTP_METHODS.has(String(req.method || "GET").toUpperCase())) {
+    return;
+  }
+  const requestedWith = String(req.headers["x-requested-with"] || "").trim().toLowerCase();
+  if (requestedWith === "hubin-spa") {
+    return;
+  }
+  const hostHeader = String(req.headers["x-forwarded-host"] || req.headers.host || "").split(",")[0].trim().toLowerCase();
+  const originHeader = String(req.headers.origin || req.headers.referer || "").trim();
+  if (hostHeader && originHeader) {
+    try {
+      const originHost = new URL(originHeader).host.toLowerCase();
+      if (originHost === hostHeader) {
+        return;
+      }
+    } catch {
+    }
+  }
+  throw new PortalConfigError(
+    "CSRF_VALIDATION_FAILED",
+    "Permintaan perubahan data ditolak karena header keamanan asal tidak valid.",
+    403
+  );
+}
 function buildDefaultAdminRecords() {
   const nowIso = (/* @__PURE__ */ new Date()).toISOString();
   return DEFAULT_ADMIN_SEED.map((d) => ({
     id: d.id,
     username: d.username,
-    passwordHash: hashPasswordServer(d.defaultPassword, `${d.username}_salt_2026`),
+    passwordHash: d.passwordHash,
     role: d.role,
     namaLengkap: d.namaLengkap,
     jabatan: d.jabatan,
@@ -3497,17 +4281,28 @@ async function fetchMasterAkunFromGasOrDefaults(forceRefresh = false) {
   }
   return { accounts: buildDefaultAdminRecords(), syncedToSheet: false };
 }
+var VERIFIED_ADMIN_TOKEN_TTL_MS = 12e4;
+var verifiedAdminTokenCache = /* @__PURE__ */ new Map();
+var inFlightAdminTokenChecks = /* @__PURE__ */ new Map();
+function hashBearerToken(token) {
+  return crypto3.createHash("sha256").update(token).digest("hex");
+}
 async function requireAdminAuth(req) {
   const authHeader = String(req.headers.authorization || "");
-  const match = authHeader.match(/^Bearer\s+(.+)$/i);
-  if (!match || !match[1]) {
+  const bearerMatch = authHeader.match(/^Bearer\s+(.+)$/i);
+  const bearerToken = bearerMatch?.[1]?.trim() || "";
+  const cookieToken = !bearerToken ? extractCookieToken(req) || "" : "";
+  const token = bearerToken || cookieToken;
+  if (!token) {
     throw new PortalConfigError(
       "UNAUTHORIZED",
       "Sesi login pengelola tidak ditemukan. Silakan masuk kembali.",
       401
     );
   }
-  const token = match[1].trim();
+  if (!bearerToken && cookieToken) {
+    assertCsrfForCookieMutation(req);
+  }
   const localSession = verifyAdminSessionToken(token);
   if (localSession) {
     return {
@@ -3520,86 +4315,156 @@ async function requireAdminAuth(req) {
   if (!firebaseCfg.apiKey || !firebaseCfg.projectId) {
     throw new PortalConfigError("UNAUTHORIZED", "Token sesi tidak valid atau kedaluwarsa.", 401);
   }
-  let lookupRes;
-  try {
-    lookupRes = await fetchWithRetry(
-      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(firebaseCfg.apiKey)}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ idToken: token })
-      },
-      { timeoutMs: 8e3, retries: 2, baseDelayMs: 250 }
-    );
-  } catch (err) {
-    if (err instanceof PortalConfigError) throw err;
-    throw new PortalConfigError(
-      "GOOGLE_AUTH_UNAVAILABLE",
-      "Layanan autentikasi Google sedang mengalami gangguan sementara. Silakan coba lagi.",
-      503
-    );
+  const tokenHash = hashBearerToken(token);
+  const cached = verifiedAdminTokenCache.get(tokenHash);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.admin;
   }
-  if (!lookupRes.ok) {
-    await lookupRes.text().catch(() => "");
-    if (lookupRes.status >= 500 || lookupRes.status === 429) {
+  const inflight = inFlightAdminTokenChecks.get(tokenHash);
+  if (inflight) {
+    return inflight;
+  }
+  const verifyPromise = (async () => {
+    let lookupRes;
+    try {
+      lookupRes = await fetchWithRetry(
+        `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(firebaseCfg.apiKey)}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ idToken: token })
+        },
+        { timeoutMs: 18e3, retries: 2, retryOnTimeout: true, baseDelayMs: 300 }
+      );
+    } catch (err) {
+      if (err instanceof PortalConfigError) throw err;
       throw new PortalConfigError(
         "GOOGLE_AUTH_UNAVAILABLE",
         "Layanan autentikasi Google sedang mengalami gangguan sementara. Silakan coba lagi.",
         503
       );
     }
-    throw new PortalConfigError("UNAUTHORIZED", "Sesi login telah berakhir. Silakan masuk ulang.", 401);
-  }
-  const lookupJson = await lookupRes.json();
-  const fbUser = lookupJson?.users?.[0];
-  const uid = String(fbUser?.localId || "");
-  const email = String(fbUser?.email || "");
-  const emailVerified = Boolean(fbUser?.emailVerified);
-  if (!uid || !emailVerified) {
-    throw new PortalConfigError("FORBIDDEN", "Akun tidak terverifikasi.", 403);
-  }
-  if (email.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase()) {
-    return { id: uid, username: email, role: "SuperAdmin", name: fbUser?.displayName || email };
-  }
-  const adminDocUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
-    firebaseCfg.projectId
-  )}/databases/${encodeURIComponent(firebaseCfg.firestoreDatabaseId)}/documents/admins/${encodeURIComponent(uid)}`;
-  let adminRes;
-  try {
-    adminRes = await fetchWithRetry(
-      adminDocUrl,
-      {
-        headers: {
-          Authorization: `Bearer ${token}`,
-          Accept: "application/json"
-        }
-      },
-      { timeoutMs: 8e3, retries: 2, baseDelayMs: 250 }
-    );
-  } catch (err) {
-    if (err instanceof PortalConfigError) throw err;
-    throw new PortalConfigError(
-      "FIRESTORE_UNAVAILABLE",
-      "Layanan verifikasi admin Cloud sedang mengalami gangguan sementara. Silakan coba lagi.",
-      503
-    );
-  }
-  if (!adminRes.ok) {
-    await adminRes.text().catch(() => "");
-    if (adminRes.status >= 500 || adminRes.status === 429) {
-      throw new PortalConfigError(
-        "FIRESTORE_UNAVAILABLE",
-        "Layanan verifikasi admin Cloud sedang mengalami gangguan sementara. Silakan coba lagi.",
-        503
-      );
+    if (!lookupRes.ok) {
+      await lookupRes.text().catch(() => "");
+      if (lookupRes.status >= 500 || lookupRes.status === 429) {
+        throw new PortalConfigError(
+          "GOOGLE_AUTH_UNAVAILABLE",
+          "Layanan autentikasi Google sedang mengalami gangguan sementara. Silakan coba lagi.",
+          503
+        );
+      }
+      throw new PortalConfigError("UNAUTHORIZED", "Sesi login telah berakhir. Silakan masuk ulang.", 401);
     }
-    throw new PortalConfigError(
-      "FORBIDDEN",
-      `Akun (${email}) tidak terdaftar sebagai Admin Hubin terotorisasi.`,
-      403
-    );
+    const lookupJson = await lookupRes.json();
+    const fbUser = lookupJson?.users?.[0];
+    const uid = String(fbUser?.localId || "");
+    const email = String(fbUser?.email || "");
+    const emailVerified = Boolean(fbUser?.emailVerified);
+    if (!uid || !emailVerified) {
+      throw new PortalConfigError("FORBIDDEN", "Akun tidak terverifikasi.", 403);
+    }
+    let resolvedAdmin;
+    if (isServerSuperAdminEmail(email)) {
+      resolvedAdmin = { id: uid, username: email, role: "SuperAdmin", name: fbUser?.displayName || email };
+    } else {
+      const adminDocUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+        firebaseCfg.projectId
+      )}/databases/${encodeURIComponent(firebaseCfg.firestoreDatabaseId)}/documents/admins/${encodeURIComponent(uid)}`;
+      let adminRes;
+      try {
+        adminRes = await fetchWithRetry(
+          adminDocUrl,
+          {
+            headers: {
+              Authorization: `Bearer ${token}`,
+              Accept: "application/json"
+            }
+          },
+          { timeoutMs: 18e3, retries: 2, retryOnTimeout: true, baseDelayMs: 300 }
+        );
+      } catch (err) {
+        if (err instanceof PortalConfigError) throw err;
+        throw new PortalConfigError(
+          "FIRESTORE_UNAVAILABLE",
+          "Layanan verifikasi admin Cloud sedang mengalami gangguan sementara. Silakan coba lagi.",
+          503
+        );
+      }
+      if (!adminRes.ok) {
+        await adminRes.text().catch(() => "");
+        if (adminRes.status >= 500 || adminRes.status === 429) {
+          throw new PortalConfigError(
+            "FIRESTORE_UNAVAILABLE",
+            "Layanan verifikasi admin Cloud sedang mengalami gangguan sementara. Silakan coba lagi.",
+            503
+          );
+        }
+        throw new PortalConfigError(
+          "FORBIDDEN",
+          `Akun (${email}) tidak terdaftar sebagai Admin Hubin terotorisasi.`,
+          403
+        );
+      }
+      const adminDoc = await adminRes.json().catch(() => ({}));
+      const docRole = String(adminDoc?.fields?.role?.stringValue || "").trim();
+      const resolvedRole = FIRESTORE_ALLOWED_ADMIN_ROLES.has(docRole) ? docRole : "Pokja";
+      const resolvedName = String(adminDoc?.fields?.name?.stringValue || "").trim() || fbUser?.displayName || email;
+      resolvedAdmin = { id: uid, username: email, role: resolvedRole, name: resolvedName };
+    }
+    if (verifiedAdminTokenCache.size >= 200) {
+      const firstKey = verifiedAdminTokenCache.keys().next().value;
+      if (firstKey) verifiedAdminTokenCache.delete(firstKey);
+    }
+    verifiedAdminTokenCache.set(tokenHash, {
+      admin: resolvedAdmin,
+      expiresAt: Date.now() + VERIFIED_ADMIN_TOKEN_TTL_MS
+    });
+    return resolvedAdmin;
+  })();
+  inFlightAdminTokenChecks.set(tokenHash, verifyPromise);
+  try {
+    return await verifyPromise;
+  } finally {
+    if (inFlightAdminTokenChecks.get(tokenHash) === verifyPromise) {
+      inFlightAdminTokenChecks.delete(tokenHash);
+    }
   }
-  return { id: uid, username: email, role: "Hubin", name: fbUser?.displayName || email };
+}
+
+// server/utils/rateLimiter.ts
+var buckets = /* @__PURE__ */ new Map();
+function extractClientIp(req) {
+  const fwd = String(req.headers["x-forwarded-for"] || "").split(",")[0].trim();
+  return fwd || req.ip || req.socket?.remoteAddress || "unknown";
+}
+function checkSlidingRateLimit(namespace, identifier, maxAttempts, windowMs) {
+  const now = Date.now();
+  const key = `${namespace}::${identifier}`;
+  const existing = buckets.get(key);
+  if (!existing || now >= existing.resetAt) {
+    if (buckets.size >= 5e3) {
+      for (const [k, b] of buckets.entries()) {
+        if (now >= b.resetAt) buckets.delete(k);
+      }
+      if (buckets.size >= 5e3) {
+        const first = buckets.keys().next().value;
+        if (first) buckets.delete(first);
+      }
+    }
+    buckets.set(key, { count: 1, resetAt: now + windowMs });
+    return { allowed: true, retryAfterSec: 0 };
+  }
+  existing.count += 1;
+  if (existing.count > maxAttempts) {
+    return {
+      allowed: false,
+      retryAfterSec: Math.max(1, Math.ceil((existing.resetAt - now) / 1e3))
+    };
+  }
+  return { allowed: true, retryAfterSec: 0 };
+}
+function resetSlidingRateLimit(namespace, identifier) {
+  buckets.delete(`${namespace}::${identifier}`);
 }
 
 // server/routes/adminRoutes.ts
@@ -3611,6 +4476,46 @@ var SAFE_ROLLOVER_MASTER_SHEETS = /* @__PURE__ */ new Set([
   "Master_Kelas_Walas"
 ]);
 function registerAdminRoutes(app2) {
+  app2.get("/api/admin/session", async (req, res) => {
+    try {
+      const session = await requireAdminAuth(req);
+      const { accounts } = await fetchMasterAkunFromGasOrDefaults(false).catch(() => ({
+        accounts: []
+      }));
+      const matched = accounts.find(
+        (a) => a.id === session.id || a.username.toLowerCase() === session.username.toLowerCase()
+      );
+      if (matched && matched.status === "Nonaktif") {
+        res.setHeader("Set-Cookie", buildAdminSessionCookieHeader(req, "", 0));
+        return res.status(403).json({
+          success: false,
+          code: "ACCOUNT_INACTIVE",
+          message: "Akun sedang dinonaktifkan oleh Admin Hubin."
+        });
+      }
+      const resolvedRole = matched?.role || session.role;
+      const resolvedName = matched?.namaLengkap || session.name || session.username;
+      return res.json({
+        success: true,
+        user: {
+          id: matched?.id || session.id,
+          username: matched?.username || session.username,
+          role: resolvedRole,
+          name: resolvedName,
+          title: matched?.jabatan || ROLE_TITLE_MAP[resolvedRole] || resolvedRole,
+          email: "",
+          identifier: matched?.username || session.username,
+          canManageSpreadsheet: resolvedRole === "SuperAdmin"
+        }
+      });
+    } catch (err) {
+      handlePortalError(res, err);
+    }
+  });
+  app2.post("/api/admin/logout", (req, res) => {
+    res.setHeader("Set-Cookie", buildAdminSessionCookieHeader(req, "", 0));
+    return res.json({ success: true });
+  });
   app2.post("/api/admin/login", async (req, res) => {
     try {
       const username = String(req.body?.username || "").trim().toLowerCase();
@@ -3621,17 +4526,27 @@ function registerAdminRoutes(app2) {
           message: "Username dan Password wajib diisi."
         });
       }
-      let { accounts } = await fetchMasterAkunFromGasOrDefaults(false);
+      const rateKey = `${extractClientIp(req)}::${username}`;
+      const limitCheck = checkSlidingRateLimit("admin_login", rateKey, 10, 10 * 60 * 1e3);
+      if (!limitCheck.allowed) {
+        return res.status(429).json({
+          success: false,
+          code: "RATE_LIMITED",
+          message: `Terlalu banyak percobaan login. Silakan coba lagi dalam ${limitCheck.retryAfterSec} detik.`
+        });
+      }
+      let { accounts, syncedToSheet } = await fetchMasterAkunFromGasOrDefaults(false);
       let matched = accounts.find((a) => a.username.toLowerCase() === username);
       if (!matched || !verifyPasswordServer(password, matched.passwordHash)) {
         const freshRes = await fetchMasterAkunFromGasOrDefaults(true);
         accounts = freshRes.accounts;
+        syncedToSheet = freshRes.syncedToSheet;
         matched = accounts.find((a) => a.username.toLowerCase() === username);
       }
       if (!matched) {
         return res.status(401).json({
           success: false,
-          message: `Username "${username}" tidak ditemukan.`
+          message: "Username atau Password tidak sesuai."
         });
       }
       if (matched.status === "Nonaktif") {
@@ -3643,7 +4558,27 @@ function registerAdminRoutes(app2) {
       if (!verifyPasswordServer(password, matched.passwordHash)) {
         return res.status(401).json({
           success: false,
-          message: "Password yang Anda masukkan tidak sesuai."
+          message: "Username atau Password tidak sesuai."
+        });
+      }
+      resetSlidingRateLimit("admin_login", rateKey);
+      if (syncedToSheet && matched.passwordHash.startsWith("sha256$")) {
+        const upgradedHash = hashPasswordServer(password);
+        const upgradedRows = accounts.map((a) => ({
+          id: a.id,
+          ID: a.id,
+          Username: a.username,
+          Password_Hash: a.id === matched.id ? upgradedHash : a.passwordHash,
+          Role: a.role,
+          Nama_Lengkap: a.namaLengkap,
+          Jabatan: a.jabatan,
+          Status: a.status,
+          Updated_At: a.id === matched.id ? (/* @__PURE__ */ new Date()).toISOString() : a.updatedAt || (/* @__PURE__ */ new Date()).toISOString()
+        }));
+        void writeLiveSheetViaGas("Master_Akun", "SYNC_ALL", upgradedRows).then(async () => {
+          const cfg = await getFirestoreWorkspaceConfig();
+          if (cfg.spreadsheetId) invalidateSheetCacheEntry(cfg.spreadsheetId, "Master_Akun");
+        }).catch(() => {
         });
       }
       const sessionToken = signAdminSessionToken({
@@ -3652,9 +4587,10 @@ function registerAdminRoutes(app2) {
         role: matched.role,
         name: matched.namaLengkap
       });
+      res.setHeader("Set-Cookie", buildAdminSessionCookieHeader(req, sessionToken, 86400));
       return res.json({
         success: true,
-        sessionToken,
+        sessionType: "cookie",
         user: {
           id: matched.id,
           username: matched.username,
@@ -3689,10 +4625,10 @@ function registerAdminRoutes(app2) {
       const session = await requireAdminAuth(req);
       const body = req.body || {};
       if (Array.isArray(body.accounts)) {
-        if (session.role !== "SuperAdmin" && body.accounts.length > 1) {
+        if (session.role !== "SuperAdmin") {
           return res.status(403).json({
             success: false,
-            message: "Hanya peran SuperAdmin yang dapat mengelola seluruh daftar akun."
+            message: "Hanya peran SuperAdmin yang dapat menyinkronkan seluruh daftar akun."
           });
         }
         await writeLiveSheetViaGas("Master_Akun", "SYNC_ALL", body.accounts);
@@ -4041,8 +4977,49 @@ function registerAdminRoutes(app2) {
   });
 }
 
-// server/services/relationRecalculator.ts
+// src/core/utils/relationHelpers.ts
+function normalizeRelationText(value) {
+  return String(value ?? "").trim().toLowerCase().replace(/\s+/g, " ");
+}
+var LEGAL_ENTITY_TOKEN_RE = /\b(pt|cv|ud|fa|pd|tbk|co|ltd|inc|llc|yayasan|koperasi)\b/g;
+function normalizeDudiMatchKey(value) {
+  const cleaned = String(value ?? "").toLowerCase().replace(/[.,/\\()[\]"'`_-]+/g, " ").replace(LEGAL_ENTITY_TOKEN_RE, " ").replace(/\s+/g, " ").trim();
+  if (cleaned) return cleaned;
+  return normalizeRelationText(value);
+}
+
+// server/services/relations/relationLookupMaps.ts
+var CLOSED_STATUSES = /* @__PURE__ */ new Set([
+  "dibatalkan",
+  "batal",
+  "pindah dudi",
+  "selesai pkl",
+  "dikeluarkan"
+]);
+function normRel(v) {
+  return String(v ?? "").trim().toLowerCase().replace(/\s+/g, " ");
+}
+function alnumRel(v) {
+  return String(v ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+function rowHasCol(row, ...keys) {
+  return Boolean(row && typeof row === "object" && keys.some((k) => k in row));
+}
 function getTablesForRelationScope(scope) {
+  if (scope === "siswa") {
+    return [
+      "Master_Siswa_XI",
+      "Master_Kelas_Walas",
+      "Master_Jurusan",
+      "Data_Pengajuan_PKL",
+      "Data_Perizinan_PKL",
+      "data_plotting",
+      "Monitoring_5_Tahap"
+    ];
+  }
+  if (scope === "kelas") {
+    return ["Master_Kelas_Walas", "Master_Siswa_XI", "Master_Jurusan"];
+  }
   if (scope === "guru") {
     return [
       "Master_Guru_Pendamping",
@@ -4060,6 +5037,8 @@ function getTablesForRelationScope(scope) {
       "Master_Guru_Pendamping",
       "Master_Kelas_Walas",
       "Master_Siswa_XI",
+      "Data_Pengajuan_PKL",
+      "Data_Perizinan_PKL",
       "data_plotting"
     ];
   }
@@ -4072,6 +5051,39 @@ function getTablesForRelationScope(scope) {
       "data_plotting",
       "Monitoring_5_Tahap",
       "Log_Penerbitan_Surat"
+    ];
+  }
+  if (scope === "pengajuan") {
+    return [
+      "Data_Pengajuan_PKL",
+      "Master_Siswa_XI",
+      "Master_DUDI",
+      "Master_Guru_Pendamping",
+      "Master_Jurusan"
+    ];
+  }
+  if (scope === "perizinan") {
+    return ["Data_Perizinan_PKL", "Master_Siswa_XI", "Master_DUDI", "data_plotting"];
+  }
+  if (scope === "siswa_pkl" || scope === "placements" || scope === "sertifikat") {
+    return [
+      "data_plotting",
+      "Master_Siswa_XI",
+      "Master_DUDI",
+      "Master_Guru_Pendamping",
+      "Data_Pengajuan_PKL",
+      "Data_Perizinan_PKL",
+      "Monitoring_5_Tahap"
+    ];
+  }
+  if (scope === "monitoring") {
+    return [
+      "Monitoring_5_Tahap",
+      "Master_Siswa_XI",
+      "Master_DUDI",
+      "Master_Guru_Pendamping",
+      "data_plotting",
+      "Data_Pengajuan_PKL"
     ];
   }
   return [
@@ -4087,61 +5099,144 @@ function getTablesForRelationScope(scope) {
     "Log_Penerbitan_Surat"
   ];
 }
-async function recalculateAllRelations(scopeParam = "all", forceRefresh = false, mutationHint) {
-  const scope = String(scopeParam || "all").toLowerCase();
-  const neededTables = getTablesForRelationScope(scope);
-  const { sheets } = await fetchBatchSheetsViaGas(
-    neededTables,
-    /* @__PURE__ */ new Set([
-      "Data_Pengajuan_PKL",
-      "Data_Perizinan_PKL",
-      "data_plotting",
-      "Monitoring_5_Tahap"
-    ]),
-    forceRefresh
-  );
+function mergeRowPatch(patchMap, id, baseIdentifiers, changes) {
+  if (!id || Object.keys(changes).length === 0) return;
+  const existing = patchMap.get(id);
+  if (existing) {
+    Object.assign(existing, changes);
+  } else {
+    patchMap.set(id, {
+      id,
+      ...baseIdentifiers,
+      ...changes
+    });
+  }
+}
+async function flushBulkUpdates(sheetName, rows) {
+  if (!rows.length) return 0;
+  const CHUNK = 600;
+  let applied = 0;
+  for (let i = 0; i < rows.length; i += CHUNK) {
+    const chunk = rows.slice(i, i + CHUNK);
+    const res = await writeLiveSheetViaGas(
+      sheetName,
+      "BULK_UPDATE",
+      {
+        ids: chunk.map((r) => r.id),
+        updatedRows: chunk
+      },
+      { preserveDisplayColumnsForNonFormula: true }
+    ).then(() => true).catch((err) => {
+      console.warn(`[RelationSync] BULK_UPDATE failed on ${sheetName}:`, err?.message);
+      return false;
+    });
+    if (res) applied += chunk.length;
+  }
+  return applied;
+}
+function buildRelationLookupContext(sheets, mutationHint) {
   const siswaList = sheets["Master_Siswa_XI"] || [];
   const dudiList = sheets["Master_DUDI"] || [];
   const guruList = sheets["Master_Guru_Pendamping"] || [];
   const jurusanList = sheets["Master_Jurusan"] || [];
   const kelasList = sheets["Master_Kelas_Walas"] || [];
   const pengajuanList = sheets["Data_Pengajuan_PKL"] || [];
-  const perizinanList = sheets["Data_Perizinan_PKL"] || [];
   const placements = sheets["data_plotting"] || [];
-  const monitoringList = sheets["Monitoring_5_Tahap"] || [];
-  const logSuratList = sheets["Log_Penerbitan_Surat"] || [];
-  const norm = (v) => String(v ?? "").trim().toLowerCase().replace(/\s+/g, " ");
   const hintedId = String(mutationHint?.mutatedId || "").trim();
-  const hintedPrevNorm = norm(mutationHint?.previousName);
+  const hintedPrevNorm = normRel(mutationHint?.previousName);
+  const hintedPrevAlnum = alnumRel(mutationHint?.previousName);
+  const hintedNextName = String(mutationHint?.nextName || "").trim();
+  const hintedPrevNisDigits = stripNisSymbols(mutationHint?.previousNis);
+  const hintedNextNisDigits = stripNisSymbols(mutationHint?.nextNis);
+  const hintedPrevCode = String(mutationHint?.previousCode || "").trim();
+  const hintedNextCode = String(mutationHint?.nextCode || "").trim();
   const jurCodeByKey = /* @__PURE__ */ new Map();
+  const jurNameByKey = /* @__PURE__ */ new Map();
   for (const j of jurusanList) {
     const nama = pickField(j, "Nama_Jurusan", "namaJurusan", "nama");
     const kode = (pickField(j, "Kode", "Kode_Jurusan", "kode", "id") || "").toUpperCase();
     if (kode) {
-      jurCodeByKey.set(norm(kode), kode);
-      if (nama) jurCodeByKey.set(norm(nama), kode);
+      jurCodeByKey.set(normRel(kode), kode);
+      if (nama) {
+        jurCodeByKey.set(normRel(nama), kode);
+        jurNameByKey.set(normRel(kode), nama);
+        jurNameByKey.set(normRel(nama), nama);
+      }
     }
   }
   const resolveCanonicalJurusanCode = (rawVal) => {
     const str = String(rawVal ?? "").trim();
     if (!str) return "";
-    return jurCodeByKey.get(norm(str)) || generateJurusanCode(str) || "";
+    return jurCodeByKey.get(normRel(str)) || generateJurusanCode(str) || "";
+  };
+  const resolveCanonicalJurusanName = (rawVal) => {
+    const str = String(rawVal ?? "").trim();
+    if (!str) return "";
+    return jurNameByKey.get(normRel(str)) || "";
+  };
+  const siswaByNis = /* @__PURE__ */ new Map();
+  const siswaNameCount = /* @__PURE__ */ new Map();
+  const siswaByUniqueName = /* @__PURE__ */ new Map();
+  for (const s of siswaList) {
+    const d = stripNisSymbols(pickField(s, "NIS", "nis"));
+    if (d && !siswaByNis.has(d)) siswaByNis.set(d, s);
+    const sName = normRel(pickField(s, "Nama_Lengkap", "nama"));
+    if (sName) {
+      const nextCount = (siswaNameCount.get(sName) || 0) + 1;
+      siswaNameCount.set(sName, nextCount);
+      if (nextCount === 1) {
+        siswaByUniqueName.set(sName, s);
+      } else {
+        siswaByUniqueName.delete(sName);
+      }
+    }
+  }
+  const resolveSiswaRecord = (nisVal, namaVal) => {
+    const d = stripNisSymbols(nisVal);
+    if (d) {
+      if (siswaByNis.has(d)) return siswaByNis.get(d);
+      if (hintedPrevNisDigits && hintedNextNisDigits && d === hintedPrevNisDigits && siswaByNis.has(hintedNextNisDigits)) {
+        return siswaByNis.get(hintedNextNisDigits);
+      }
+    }
+    const nk = normRel(namaVal);
+    if (nk && siswaNameCount.get(nk) === 1 && siswaByUniqueName.has(nk)) {
+      return siswaByUniqueName.get(nk);
+    }
+    return void 0;
   };
   const dudiById = /* @__PURE__ */ new Map();
   const dudiByName = /* @__PURE__ */ new Map();
+  const dudiNormKeyCount = /* @__PURE__ */ new Map();
+  const dudiByNormKey = /* @__PURE__ */ new Map();
   for (const d of dudiList) {
     const id = pickField(d, "ID", "ID_DUDI", "idDudi", "id");
     const nama = pickField(d, "Nama_DUDI", "namaDudi");
     if (id) dudiById.set(id, d);
-    if (nama) dudiByName.set(norm(nama), d);
+    if (nama) {
+      dudiByName.set(normRel(nama), d);
+      const mk = normalizeDudiMatchKey(nama);
+      if (mk) {
+        const cnt = (dudiNormKeyCount.get(mk) || 0) + 1;
+        dudiNormKeyCount.set(mk, cnt);
+        if (cnt === 1) dudiByNormKey.set(mk, d);
+        else dudiByNormKey.delete(mk);
+      }
+    }
   }
+  const isCorruptedPkAsFk = (val) => /^(PLT|MON|IZN|TRB)-/i.test(String(val || "").trim());
   const resolveDudiRecord = (idVal, namaVal) => {
-    if (idVal && dudiById.has(idVal)) return dudiById.get(idVal);
-    const nk = namaVal ? norm(namaVal) : "";
+    const cleanId = idVal && !isCorruptedPkAsFk(idVal) ? idVal : "";
+    if (cleanId && dudiById.has(cleanId)) return dudiById.get(cleanId);
+    const nk = namaVal ? normRel(namaVal) : "";
     if (nk && hintedId && hintedPrevNorm && nk === hintedPrevNorm && dudiById.has(hintedId)) {
       return dudiById.get(hintedId);
     }
     if (nk && dudiByName.has(nk)) return dudiByName.get(nk);
+    const mk = namaVal ? normalizeDudiMatchKey(namaVal) : "";
+    if (mk && dudiNormKeyCount.get(mk) === 1 && dudiByNormKey.has(mk)) {
+      return dudiByNormKey.get(mk);
+    }
     return void 0;
   };
   const guruById = /* @__PURE__ */ new Map();
@@ -4152,14 +5247,14 @@ async function recalculateAllRelations(scopeParam = "all", forceRefresh = false,
     const nama = pickField(g, "Nama_Lengkap", "Nama_Guru", "namaGuru", "nama");
     if (id) guruById.set(id, g);
     if (nama) {
-      const nk = norm(nama);
+      const nk = normRel(nama);
       guruNameCount.set(nk, (guruNameCount.get(nk) || 0) + 1);
       guruByName.set(nk, g);
     }
   }
   const resolveGuruRecord = (idVal, namaVal) => {
     if (idVal && guruById.has(idVal)) return guruById.get(idVal);
-    const nk = namaVal ? norm(namaVal) : "";
+    const nk = namaVal ? normRel(namaVal) : "";
     if (nk && hintedId && hintedPrevNorm && nk === hintedPrevNorm && guruById.has(hintedId)) {
       return guruById.get(hintedId);
     }
@@ -4168,14 +5263,23 @@ async function recalculateAllRelations(scopeParam = "all", forceRefresh = false,
     }
     return void 0;
   };
+  const kelasByName = /* @__PURE__ */ new Map();
+  const kelasByAlnum = /* @__PURE__ */ new Map();
+  for (const k of kelasList) {
+    const nama = pickField(k, "Nama_Kelas", "namaKelas");
+    if (nama) {
+      kelasByName.set(normRel(nama), k);
+      const ak = alnumRel(nama);
+      if (ak) kelasByAlnum.set(ak, k);
+    }
+  }
   const placementByNis = /* @__PURE__ */ new Map();
   const activePlacementNis = /* @__PURE__ */ new Set();
   const completedPlacementNis = /* @__PURE__ */ new Set();
-  const CLOSED_STATUSES = /* @__PURE__ */ new Set(["dibatalkan", "batal", "pindah dudi", "selesai pkl"]);
   for (const p of placements) {
     const pNis = stripNisSymbols(pickField(p, "NIS", "nis"));
     if (!pNis) continue;
-    const st = norm(pickField(p, "Status_Penempatan", "statusPenempatan"));
+    const st = normRel(pickField(p, "Status_Penempatan", "statusPenempatan"));
     if (st === "selesai pkl") {
       completedPlacementNis.add(pNis);
     } else if (!CLOSED_STATUSES.has(st)) {
@@ -4187,8 +5291,8 @@ async function recalculateAllRelations(scopeParam = "all", forceRefresh = false,
   }
   const pengajuanByNis = /* @__PURE__ */ new Map();
   for (const pq of pengajuanList) {
-    const sk = norm(pickField(pq, "Status_Kakomli", "statusKakomli"));
-    const sh = norm(pickField(pq, "Status_Hubin", "statusHubin"));
+    const sk = normRel(pickField(pq, "Status_Kakomli", "statusKakomli"));
+    const sh = normRel(pickField(pq, "Status_Hubin", "statusHubin"));
     if (sk === "ditolak" || sh === "batal") continue;
     const pNis = stripNisSymbols(pickField(pq, "NIS", "nis"));
     if (!pNis) continue;
@@ -4212,61 +5316,125 @@ async function recalculateAllRelations(scopeParam = "all", forceRefresh = false,
       });
     }
   }
-  const flushBulkUpdates = async (sheetName, rows) => {
-    if (!rows.length) return 0;
-    const CHUNK = 150;
-    let applied = 0;
-    for (let i = 0; i < rows.length; i += CHUNK) {
-      const chunk = rows.slice(i, i + CHUNK);
-      const res = await writeLiveSheetViaGas(
-        sheetName,
-        "BULK_UPDATE",
-        {
-          ids: chunk.map((r) => r.id),
-          updatedRows: chunk
-        },
-        { preserveDisplayColumnsForNonFormula: true }
-      ).then(() => true).catch(() => false);
-      if (res) applied += chunk.length;
+  const collectStudentCascadePatch = (row, options) => {
+    const patch = {};
+    const currNisRaw = pickField(row, "NIS", "nis");
+    const currNamaRaw = pickField(row, "Nama_Siswa", "namaSiswa", "nama");
+    const student = resolveSiswaRecord(currNisRaw, currNamaRaw);
+    if (!student) return patch;
+    const latestNis = stripNisSymbols(pickField(student, "NIS", "nis"));
+    if (latestNis && stripNisSymbols(currNisRaw) !== latestNis && rowHasCol(row, "NIS", "nis")) {
+      patch.NIS = latestNis;
+      patch.nis = latestNis;
     }
-    return applied;
+    const latestNama = pickField(student, "Nama_Lengkap", "nama");
+    const latestKelas = pickField(student, "Kelas", "kelas");
+    const latestJurCode = pickField(student, "ID_Jurusan", "idJurusan");
+    const latestJurName = resolveCanonicalJurusanName(latestJurCode || pickField(student, "Jurusan", "jurusan")) || pickField(student, "Jurusan", "jurusan");
+    if (latestNama && rowHasCol(row, "Nama_Siswa", "namaSiswa") && latestNama !== pickField(row, "Nama_Siswa", "namaSiswa")) {
+      patch.Nama_Siswa = latestNama;
+      patch.namaSiswa = latestNama;
+    }
+    if (latestKelas && rowHasCol(row, "Kelas", "kelas") && latestKelas !== pickField(row, "Kelas", "kelas")) {
+      patch.Kelas = latestKelas;
+      patch.kelas = latestKelas;
+    }
+    if (latestJurName && rowHasCol(row, "Jurusan", "jurusan") && latestJurName !== pickField(row, "Jurusan", "jurusan")) {
+      patch.Jurusan = latestJurName;
+      patch.jurusan = latestJurName;
+    }
+    if (options.includeContacts) {
+      const latestHp = pickField(student, "No_HP_Siswa", "noHpSiswa");
+      const latestAlamat = pickField(student, "Alamat_Domisili", "alamatDomisili");
+      if (latestHp && latestHp !== "-" && rowHasCol(row, "No_WA", "noWa") && latestHp !== pickField(row, "No_WA", "noWa")) {
+        patch.No_WA = latestHp;
+        patch.noWa = latestHp;
+      }
+      if (latestAlamat && latestAlamat !== "-" && rowHasCol(row, "Alamat_Domisili", "alamatDomisili") && latestAlamat !== pickField(row, "Alamat_Domisili", "alamatDomisili")) {
+        patch.Alamat_Domisili = latestAlamat;
+        patch.alamatDomisili = latestAlamat;
+      }
+    }
+    if (options.includeOrtu) {
+      const latestOrtu = pickField(student, "Nama_Ortu_Wali", "namaOrtuWali");
+      const latestNoOrtu = pickField(student, "No_Ortu_Wali", "noOrtuWali");
+      if (latestOrtu && latestOrtu !== "-" && rowHasCol(row, "Nama_Ortu_Wali", "namaOrtuWali") && latestOrtu !== pickField(row, "Nama_Ortu_Wali", "namaOrtuWali")) {
+        patch.Nama_Ortu_Wali = latestOrtu;
+        patch.namaOrtuWali = latestOrtu;
+      }
+      if (latestNoOrtu && latestNoOrtu !== "-" && rowHasCol(row, "No_Ortu_Wali", "noOrtuWali") && latestNoOrtu !== pickField(row, "No_Ortu_Wali", "noOrtuWali")) {
+        patch.No_Ortu_Wali = latestNoOrtu;
+        patch.noOrtuWali = latestNoOrtu;
+      }
+    }
+    return patch;
   };
-  let updatedPlacements = 0;
-  let updatedDudi = 0;
-  let updatedGuru = 0;
-  let updatedJurusan = 0;
-  let updatedKelas = 0;
-  const jurusanUpdates = [];
-  const dudiUpdates = [];
-  const kelasUpdates = [];
-  const siswaUpdates = [];
-  const pengajuanUpdates = [];
-  const perizinanUpdates = [];
-  const placementUpdates = [];
-  const monitoringUpdates = [];
-  const logSuratUpdates = [];
+  return {
+    hintedId,
+    hintedPrevNorm,
+    hintedPrevAlnum,
+    hintedNextName,
+    hintedPrevCode,
+    hintedNextCode,
+    dudiById,
+    kelasByName,
+    kelasByAlnum,
+    placementByNis,
+    activePlacementNis,
+    completedPlacementNis,
+    pengajuanByNis,
+    resolveCanonicalJurusanCode,
+    resolveCanonicalJurusanName,
+    resolveSiswaRecord,
+    resolveDudiRecord,
+    resolveGuruRecord,
+    collectStudentCascadePatch
+  };
+}
+
+// server/services/relations/downstreamRelationPatchers.ts
+var PENGAJUAN_DUDI_SNAPSHOT_MAP = [
+  { sheetKey: "Alamat_DUDI", camelKey: "alamatDudi", dudiFields: ["Alamat", "alamat"] },
+  {
+    sheetKey: "Bidang_Pekerjaan",
+    camelKey: "bidangPekerjaan",
+    dudiFields: ["Bidang_Keahlian", "bidangKeahlian"]
+  },
+  { sheetKey: "Nama_Pemimpin", camelKey: "namaPemimpin", dudiFields: ["Nama_Pemimpin", "namaPemimpin"] },
+  { sheetKey: "Nama_PIC", camelKey: "namaPic", dudiFields: ["Nama_PIC", "namaPic"] },
+  {
+    sheetKey: "No_Telp_DUDI",
+    camelKey: "noTelpDudi",
+    dudiFields: ["No_Telp_DUDI", "noTelpDudi", "Kontak_PIC", "kontakPic"]
+  },
+  { sheetKey: "Hari_Kerja", camelKey: "hariKerja", dudiFields: ["Hari_Kerja", "hariKerja"] },
+  { sheetKey: "Jam_Kerja", camelKey: "jamKerja", dudiFields: ["Jam_Kerja", "jamKerja"] },
+  { sheetKey: "Link_Maps", camelKey: "linkMaps", dudiFields: ["Link_Maps", "linkMaps"] }
+];
+function collectDudiAndJurusanPatches(scope, dudiList, jurusanList, ctx, dudiPatchMap, jurusanPatchMap) {
   if (scope === "all" || scope === "guru" || scope === "dudi") {
     for (const d of dudiList) {
       const dId = pickField(d, "ID", "ID_DUDI", "idDudi", "id");
       if (!dId) continue;
       const dGuruId = pickField(d, "ID_Guru_Pendamping", "idGuruPendamping");
       const dGuruName = pickField(d, "Guru_Pendamping", "guruPendamping");
-      const matchedGuru = resolveGuruRecord(dGuruId, dGuruName);
+      const matchedGuru = ctx.resolveGuruRecord(dGuruId, dGuruName);
       if (!matchedGuru) continue;
       const nextGuruId = pickField(matchedGuru, "ID", "ID_Guru", "idGuru", "id");
       const nextGuruName = pickField(matchedGuru, "Nama_Lengkap", "Nama_Guru", "namaGuru", "nama");
-      const needsIdFix = Boolean(nextGuruId && nextGuruId !== dGuruId);
-      const needsNameSync = Boolean(nextGuruName && nextGuruName !== dGuruName);
-      if (needsIdFix || needsNameSync) {
-        dudiUpdates.push({
-          id: dId,
-          ID: dId,
-          _sheetRowNumber: d._sheetRowNumber,
-          ...nextGuruId ? { ID_Guru_Pendamping: nextGuruId, idGuruPendamping: nextGuruId } : {},
-          ...nextGuruName ? { Guru_Pendamping: nextGuruName, guruPendamping: nextGuruName } : {}
-        });
-        if (nextGuruId) d.ID_Guru_Pendamping = nextGuruId;
-        if (nextGuruName) d.Guru_Pendamping = nextGuruName;
+      const patch = {};
+      if (nextGuruId && nextGuruId !== dGuruId) {
+        patch.ID_Guru_Pendamping = nextGuruId;
+        patch.idGuruPendamping = nextGuruId;
+        d.ID_Guru_Pendamping = nextGuruId;
+      }
+      if (nextGuruName && nextGuruName !== dGuruName) {
+        patch.Guru_Pendamping = nextGuruName;
+        patch.guruPendamping = nextGuruName;
+        d.Guru_Pendamping = nextGuruName;
+      }
+      if (Object.keys(patch).length > 0) {
+        mergeRowPatch(dudiPatchMap, dId, { ID: dId, _sheetRowNumber: d._sheetRowNumber }, patch);
       }
     }
   }
@@ -4277,287 +5445,576 @@ async function recalculateAllRelations(scopeParam = "all", forceRefresh = false,
       const jKakomliId = pickField(j, "ID_Kakomli", "idKakomli");
       const jKakomliName = pickField(j, "Nama_Kakomli", "namaKakomli");
       const jKakomliNip = pickField(j, "NIP_Kakomli", "nipKakomli");
-      const matchedGuru = resolveGuruRecord(jKakomliId, jKakomliName);
+      const jKakomliWa = pickField(j, "Kontak_WA", "kontakWA");
+      const matchedGuru = ctx.resolveGuruRecord(jKakomliId, jKakomliName);
       if (!matchedGuru) continue;
       const nextKakomliId = pickField(matchedGuru, "ID", "ID_Guru", "idGuru", "id");
       const nextKakomliName = pickField(matchedGuru, "Nama_Lengkap", "Nama_Guru", "namaGuru", "nama");
       const nextKakomliNip = pickField(matchedGuru, "NIP", "nip");
-      const needsIdFix = Boolean(nextKakomliId && nextKakomliId !== jKakomliId);
-      const needsNameSync = Boolean(nextKakomliName && nextKakomliName !== jKakomliName);
-      const needsNipFill = Boolean(nextKakomliNip && (!jKakomliNip || jKakomliNip === "-"));
-      if (needsIdFix || needsNameSync || needsNipFill) {
-        jurusanUpdates.push({
-          id: jId,
-          ID: jId,
-          _sheetRowNumber: j._sheetRowNumber,
-          ...nextKakomliId ? { ID_Kakomli: nextKakomliId, idKakomli: nextKakomliId } : {},
-          ...nextKakomliName ? { Nama_Kakomli: nextKakomliName, namaKakomli: nextKakomliName } : {},
-          ...needsNipFill ? { NIP_Kakomli: nextKakomliNip, nipKakomli: nextKakomliNip } : {}
-        });
+      const nextKakomliWa = pickField(matchedGuru, "Kontak_WA", "kontakWA", "No_HP");
+      const patch = {};
+      if (nextKakomliId && nextKakomliId !== jKakomliId) {
+        patch.ID_Kakomli = nextKakomliId;
+        patch.idKakomli = nextKakomliId;
+      }
+      if (nextKakomliName && nextKakomliName !== jKakomliName) {
+        patch.Nama_Kakomli = nextKakomliName;
+        patch.namaKakomli = nextKakomliName;
+      }
+      if (nextKakomliNip && nextKakomliNip !== "-" && nextKakomliNip !== jKakomliNip) {
+        patch.NIP_Kakomli = nextKakomliNip;
+        patch.nipKakomli = nextKakomliNip;
+      }
+      if (nextKakomliWa && nextKakomliWa !== "-" && nextKakomliWa !== jKakomliWa) {
+        patch.Kontak_WA = nextKakomliWa;
+        patch.kontakWA = nextKakomliWa;
+      }
+      if (Object.keys(patch).length > 0) {
+        mergeRowPatch(jurusanPatchMap, jId, { ID: jId, _sheetRowNumber: j._sheetRowNumber }, patch);
       }
     }
   }
-  if (scope === "all" || scope === "kelas" || scope === "siswa" || scope === "jurusan") {
-    for (const k of kelasList) {
-      const kId = pickField(k, "ID", "ID_Kelas", "idKelas", "id");
-      if (!kId) continue;
-      const currCode = pickField(k, "ID_Jurusan", "idJurusan");
-      const jurName = pickField(k, "Jurusan", "jurusan") || pickField(k, "Nama_Kelas", "namaKelas");
-      const canonicalCode = resolveCanonicalJurusanCode(currCode || jurName);
-      if (canonicalCode && canonicalCode !== currCode) {
-        kelasUpdates.push({
-          id: kId,
-          ID: kId,
-          _sheetRowNumber: k._sheetRowNumber,
-          ID_Jurusan: canonicalCode,
-          idJurusan: canonicalCode
-        });
-      }
+}
+function collectKelasAndSiswaPatches(scope, kelasList, siswaList, ctx, kelasPatchMap, siswaPatchMap) {
+  if (scope !== "all" && scope !== "kelas" && scope !== "siswa" && scope !== "jurusan") {
+    return;
+  }
+  for (const k of kelasList) {
+    const kId = pickField(k, "ID", "ID_Kelas", "idKelas", "id");
+    if (!kId) continue;
+    const currCode = pickField(k, "ID_Jurusan", "idJurusan");
+    const currJurName = pickField(k, "Jurusan", "jurusan");
+    const rawHintJur = currCode || currJurName || pickField(k, "Nama_Kelas", "namaKelas");
+    let canonicalCode = ctx.resolveCanonicalJurusanCode(rawHintJur);
+    if (scope === "jurusan" && ctx.hintedNextCode && (ctx.hintedPrevCode && normRel(currCode) === normRel(ctx.hintedPrevCode) || ctx.hintedPrevNorm && normRel(currJurName) === ctx.hintedPrevNorm)) {
+      canonicalCode = ctx.hintedNextCode.toUpperCase();
     }
-    for (const s of siswaList) {
-      const sId = pickField(s, "ID", "id", "NIS", "nis");
-      if (!sId) continue;
-      const nisDigits = stripNisSymbols(pickField(s, "NIS", "nis"));
-      const currJur = pickField(s, "ID_Jurusan", "idJurusan", "jurusan");
-      const canonicalJur = resolveCanonicalJurusanCode(currJur);
-      const currStatus = pickField(s, "Status_PKL", "statusPKL");
-      let nextStatus = currStatus;
-      if (nisDigits) {
-        if (activePlacementNis.has(nisDigits) && ["belum daftar", "diajukan", "diterima dudi", "menunggu acc", "aktif pkl", ""].includes(norm(currStatus))) {
-          nextStatus = "Sedang PKL";
-        } else if (!activePlacementNis.has(nisDigits) && completedPlacementNis.has(nisDigits) && norm(currStatus) !== "selesai pkl") {
-          nextStatus = "Selesai PKL";
-        } else if (!activePlacementNis.has(nisDigits) && pengajuanByNis.has(nisDigits) && ["", "belum daftar"].includes(norm(currStatus))) {
-          nextStatus = "Diajukan";
-        }
-      }
-      const needsJurFix = Boolean(canonicalJur && canonicalJur !== currJur);
-      const needsStatusFix = Boolean(nextStatus && nextStatus !== currStatus);
-      if (needsJurFix || needsStatusFix) {
-        siswaUpdates.push({
-          id: sId,
-          ID: sId,
-          _sheetRowNumber: s._sheetRowNumber,
-          ...needsJurFix ? { ID_Jurusan: canonicalJur, idJurusan: canonicalJur } : {},
-          ...needsStatusFix ? { Status_PKL: nextStatus, statusPKL: nextStatus } : {}
-        });
-      }
+    const canonicalName = ctx.resolveCanonicalJurusanName(canonicalCode || currJurName);
+    const patch = {};
+    if (canonicalCode && canonicalCode !== currCode) {
+      patch.ID_Jurusan = canonicalCode;
+      patch.idJurusan = canonicalCode;
+      k.ID_Jurusan = canonicalCode;
+    }
+    if (canonicalName && canonicalName !== currJurName && !(currJurName && normRel(currJurName) === normRel(canonicalCode))) {
+      patch.Jurusan = canonicalName;
+      patch.jurusan = canonicalName;
+      k.Jurusan = canonicalName;
+    }
+    if (Object.keys(patch).length > 0) {
+      mergeRowPatch(kelasPatchMap, kId, { ID: kId, _sheetRowNumber: k._sheetRowNumber }, patch);
     }
   }
-  if (scope === "all" || scope === "guru" || scope === "dudi" || scope === "placements" || scope === "siswa_pkl" || scope === "pengajuan" || scope === "perizinan") {
-    for (const pq of pengajuanList) {
-      const pqId = pickField(pq, "No_Pengajuan", "noPengajuan", "id");
-      if (!pqId) continue;
+  const siswaHasJurusanCol = siswaList.some(
+    (row) => row && typeof row === "object" && ("Jurusan" in row || "jurusan" in row)
+  );
+  for (const s of siswaList) {
+    const sId = pickField(s, "ID", "id", "NIS", "nis");
+    if (!sId) continue;
+    const nisDigits = stripNisSymbols(pickField(s, "NIS", "nis"));
+    const currKelas = pickField(s, "Kelas", "kelas");
+    const currJur = pickField(s, "ID_Jurusan", "idJurusan", "jurusan");
+    const currJurName = siswaHasJurusanCol ? pickField(s, "Jurusan", "jurusan") : "";
+    const currStatus = pickField(s, "Status_PKL", "statusPKL");
+    const patch = {};
+    let effectiveKelas = currKelas;
+    if (scope === "kelas" && ctx.hintedNextName && ctx.hintedPrevNorm && (normRel(currKelas) === ctx.hintedPrevNorm || ctx.hintedPrevAlnum && alnumRel(currKelas) === ctx.hintedPrevAlnum) && currKelas !== ctx.hintedNextName) {
+      effectiveKelas = ctx.hintedNextName;
+      patch.Kelas = ctx.hintedNextName;
+      patch.kelas = ctx.hintedNextName;
+      s.Kelas = ctx.hintedNextName;
+      s.kelas = ctx.hintedNextName;
+    }
+    let canonicalJur = ctx.resolveCanonicalJurusanCode(currJur);
+    if (scope === "kelas") {
+      const matchedKelas = ctx.kelasByName.get(normRel(effectiveKelas)) || ctx.kelasByAlnum.get(alnumRel(effectiveKelas));
+      const kelasJur = matchedKelas ? pickField(matchedKelas, "ID_Jurusan", "idJurusan", "Jurusan", "jurusan") : "";
+      const kelasJurCode = ctx.resolveCanonicalJurusanCode(kelasJur);
+      if (kelasJurCode) canonicalJur = kelasJurCode;
+    } else if (scope === "jurusan" && ctx.hintedNextCode && (ctx.hintedPrevCode && normRel(currJur) === normRel(ctx.hintedPrevCode) || ctx.hintedPrevNorm && normRel(currJurName) === ctx.hintedPrevNorm)) {
+      canonicalJur = ctx.hintedNextCode.toUpperCase();
+    }
+    const canonicalJurName = siswaHasJurusanCol ? ctx.resolveCanonicalJurusanName(canonicalJur || currJurName) : "";
+    if (canonicalJur && canonicalJur !== currJur) {
+      patch.ID_Jurusan = canonicalJur;
+      patch.idJurusan = canonicalJur;
+      s.ID_Jurusan = canonicalJur;
+    }
+    if (siswaHasJurusanCol && canonicalJurName && canonicalJurName !== currJurName) {
+      patch.Jurusan = canonicalJurName;
+      patch.jurusan = canonicalJurName;
+      s.Jurusan = canonicalJurName;
+    }
+    let nextStatus = currStatus;
+    if (nisDigits) {
+      if (ctx.activePlacementNis.has(nisDigits) && ["belum daftar", "diajukan", "diterima dudi", "menunggu acc", "aktif pkl", ""].includes(
+        normRel(currStatus)
+      )) {
+        nextStatus = "Sedang PKL";
+      } else if (!ctx.activePlacementNis.has(nisDigits) && ctx.completedPlacementNis.has(nisDigits) && normRel(currStatus) !== "selesai pkl") {
+        nextStatus = "Selesai PKL";
+      } else if (!ctx.activePlacementNis.has(nisDigits) && ctx.pengajuanByNis.has(nisDigits) && ["", "belum daftar"].includes(normRel(currStatus))) {
+        nextStatus = "Diajukan";
+      }
+    }
+    if (nextStatus && nextStatus !== currStatus) {
+      patch.Status_PKL = nextStatus;
+      patch.statusPKL = nextStatus;
+    }
+    if (Object.keys(patch).length > 0) {
+      mergeRowPatch(siswaPatchMap, sId, { ID: sId, _sheetRowNumber: s._sheetRowNumber }, patch);
+    }
+  }
+}
+function collectPengajuanPatches(scope, pengajuanList, ctx, pengajuanPatchMap) {
+  if (pengajuanList.length === 0) return;
+  for (const pq of pengajuanList) {
+    const pqId = pickField(pq, "No_Pengajuan", "noPengajuan", "id");
+    if (!pqId) continue;
+    const patch = {};
+    if (scope === "all" || scope === "siswa" || scope === "jurusan" || scope === "pengajuan") {
+      Object.assign(
+        patch,
+        ctx.collectStudentCascadePatch(pq, { includeContacts: true, includeOrtu: true })
+      );
+    }
+    if (scope === "all" || scope === "guru" || scope === "dudi" || scope === "pengajuan" || scope === "placements" || scope === "siswa_pkl") {
       const currDudiId = pickField(pq, "ID_DUDI", "idDudi");
       const currDudiName = pickField(pq, "DUDI_Tujuan", "dudiTujuan");
-      const matchedDudi = resolveDudiRecord(currDudiId, currDudiName);
+      const matchedDudi = ctx.resolveDudiRecord(currDudiId, currDudiName);
       const nextDudiId = matchedDudi ? pickField(matchedDudi, "ID", "id") : currDudiId;
       const nextDudiName = matchedDudi ? pickField(matchedDudi, "Nama_DUDI", "namaDudi") : "";
+      const dudiGuru = matchedDudi ? ctx.resolveGuruRecord(
+        pickField(matchedDudi, "ID_Guru_Pendamping", "idGuruPendamping"),
+        pickField(matchedDudi, "Guru_Pendamping", "guruPendamping")
+      ) : void 0;
       const currGuruId = pickField(pq, "ID_Guru_Pendamping", "idGuruPendamping");
       const currGuruName = pickField(pq, "Guru_Pendamping", "guruPendamping");
-      const matchedGuru = resolveGuruRecord(currGuruId, currGuruName) || (matchedDudi ? resolveGuruRecord(
-        pickField(matchedDudi, "ID_Guru_Pendamping", "idGuruPendamping"),
-        pickField(matchedDudi, "Guru_Pendamping", "guruPendamping")
-      ) : void 0);
+      const existingGuru = ctx.resolveGuruRecord(currGuruId, currGuruName);
+      const matchedGuru = scope === "dudi" ? dudiGuru || existingGuru : existingGuru || dudiGuru;
       const nextGuruId = matchedGuru ? pickField(matchedGuru, "ID", "ID_Guru", "idGuru", "id") : "";
       const nextGuruName = matchedGuru ? pickField(matchedGuru, "Nama_Lengkap", "Nama_Guru", "namaGuru", "nama") : "";
-      const needsDudiUpdate = Boolean(nextDudiId && nextDudiId !== currDudiId) || Boolean(nextDudiName && nextDudiName !== currDudiName);
-      const needsGuruUpdate = Boolean(nextGuruId && nextGuruId !== currGuruId) || Boolean(nextGuruName && nextGuruName !== currGuruName);
-      if (needsDudiUpdate || needsGuruUpdate) {
-        pengajuanUpdates.push({
-          id: pqId,
-          No_Pengajuan: pqId,
-          _sheetRowNumber: pq._sheetRowNumber,
-          ...nextDudiId ? { ID_DUDI: nextDudiId, idDudi: nextDudiId } : {},
-          ...nextDudiName ? { DUDI_Tujuan: nextDudiName, dudiTujuan: nextDudiName } : {},
-          ...nextGuruId ? { ID_Guru_Pendamping: nextGuruId, idGuruPendamping: nextGuruId } : {},
-          ...nextGuruName ? { Guru_Pendamping: nextGuruName, guruPendamping: nextGuruName } : {}
-        });
+      if (nextDudiId && nextDudiId !== currDudiId) {
+        patch.ID_DUDI = nextDudiId;
+        patch.idDudi = nextDudiId;
+      }
+      if (nextDudiName && nextDudiName !== currDudiName) {
+        patch.DUDI_Tujuan = nextDudiName;
+        patch.dudiTujuan = nextDudiName;
+      }
+      if (matchedDudi && (scope === "dudi" || scope === "all" || scope === "pengajuan")) {
+        for (const mapping of PENGAJUAN_DUDI_SNAPSHOT_MAP) {
+          const dVal = pickField(matchedDudi, ...mapping.dudiFields);
+          if (dVal && dVal !== "-" && rowHasCol(pq, mapping.sheetKey, mapping.camelKey) && dVal !== pickField(pq, mapping.sheetKey, mapping.camelKey)) {
+            patch[mapping.sheetKey] = dVal;
+            patch[mapping.camelKey] = dVal;
+          }
+        }
+      }
+      if (nextGuruId && nextGuruId !== currGuruId) {
+        patch.ID_Guru_Pendamping = nextGuruId;
+        patch.idGuruPendamping = nextGuruId;
+      }
+      if (nextGuruName && nextGuruName !== currGuruName) {
+        patch.Guru_Pendamping = nextGuruName;
+        patch.guruPendamping = nextGuruName;
       }
     }
-    for (const iz of perizinanList) {
-      const izId = pickField(iz, "ID_Perizinan", "noPerizinan", "id");
-      if (!izId) continue;
-      const nisDigits = stripNisSymbols(pickField(iz, "NIS", "nis"));
-      const plt = nisDigits ? placementByNis.get(nisDigits) : void 0;
-      const currDudiId = pickField(iz, "ID_DUDI", "idDudi");
-      const currDudiName = pickField(iz, "DUDI_Tujuan", "dudiTujuan");
-      const matchedDudi = resolveDudiRecord(currDudiId, currDudiName) || (plt ? resolveDudiRecord(
-        pickField(plt, "ID_DUDI", "idDudi"),
-        pickField(plt, "Nama_DUDI", "namaDudi", "DUDI_Tujuan")
-      ) : void 0);
-      if (!matchedDudi) continue;
+    if (Object.keys(patch).length > 0) {
+      mergeRowPatch(
+        pengajuanPatchMap,
+        pqId,
+        { No_Pengajuan: pqId, _sheetRowNumber: pq._sheetRowNumber },
+        patch
+      );
+    }
+  }
+}
+function collectPerizinanPatches(scope, perizinanList, ctx, perizinanPatchMap) {
+  if (perizinanList.length === 0) return;
+  for (const iz of perizinanList) {
+    const izId = pickField(iz, "ID_Perizinan", "noPerizinan", "id");
+    if (!izId) continue;
+    const patch = {};
+    if (scope === "all" || scope === "siswa" || scope === "jurusan" || scope === "perizinan") {
+      Object.assign(
+        patch,
+        ctx.collectStudentCascadePatch(iz, { includeContacts: false, includeOrtu: true })
+      );
+    }
+    const nisDigits = stripNisSymbols(patch.NIS || pickField(iz, "NIS", "nis"));
+    const plt = nisDigits ? ctx.placementByNis.get(nisDigits) : void 0;
+    const currDudiId = pickField(iz, "ID_DUDI", "idDudi");
+    const currDudiName = pickField(iz, "DUDI_Tujuan", "dudiTujuan");
+    const matchedDudi = ctx.resolveDudiRecord(currDudiId, currDudiName) || (plt ? ctx.resolveDudiRecord(
+      pickField(plt, "ID_DUDI", "idDudi"),
+      pickField(plt, "Nama_DUDI", "namaDudi", "DUDI_Tujuan")
+    ) : void 0);
+    if (matchedDudi) {
       const nextDudiId = pickField(matchedDudi, "ID", "id");
       const nextDudiName = pickField(matchedDudi, "Nama_DUDI", "namaDudi");
-      if (nextDudiId && nextDudiId !== currDudiId || nextDudiName && nextDudiName !== currDudiName) {
-        perizinanUpdates.push({
-          id: izId,
-          ID_Perizinan: izId,
-          _sheetRowNumber: iz._sheetRowNumber,
-          ...nextDudiId ? { ID_DUDI: nextDudiId, idDudi: nextDudiId } : {},
-          ...nextDudiName ? { DUDI_Tujuan: nextDudiName, dudiTujuan: nextDudiName } : {}
-        });
+      const dAlamat = pickField(matchedDudi, "Alamat", "alamat");
+      if (nextDudiId && nextDudiId !== currDudiId) {
+        patch.ID_DUDI = nextDudiId;
+        patch.idDudi = nextDudiId;
+      }
+      if (nextDudiName && nextDudiName !== currDudiName) {
+        patch.DUDI_Tujuan = nextDudiName;
+        patch.dudiTujuan = nextDudiName;
+      }
+      if (dAlamat && dAlamat !== "-" && rowHasCol(iz, "Alamat_DUDI", "alamatDudi") && dAlamat !== pickField(iz, "Alamat_DUDI", "alamatDudi")) {
+        patch.Alamat_DUDI = dAlamat;
+        patch.alamatDudi = dAlamat;
       }
     }
-    for (const p of placements) {
-      const pId = pickField(p, "ID_Penempatan", "idPenempatan", "id");
-      if (!pId) continue;
-      const nisDigits = stripNisSymbols(pickField(p, "NIS", "nis"));
-      const reqRef = nisDigits ? pengajuanByNis.get(nisDigits) : void 0;
-      const currDudiId = pickField(p, "ID_DUDI", "idDudi");
+    if (Object.keys(patch).length > 0) {
+      mergeRowPatch(
+        perizinanPatchMap,
+        izId,
+        { ID_Perizinan: izId, _sheetRowNumber: iz._sheetRowNumber },
+        patch
+      );
+    }
+  }
+}
+function collectPlacementPatches(scope, placements, ctx, placementPatchMap) {
+  if (placements.length === 0) return;
+  for (const p of placements) {
+    const pId = pickField(p, "ID_Penempatan", "idPenempatan", "id");
+    if (!pId) continue;
+    const patch = {};
+    if (scope === "all" || scope === "siswa" || scope === "jurusan" || scope === "placements" || scope === "siswa_pkl" || scope === "sertifikat") {
+      Object.assign(
+        patch,
+        ctx.collectStudentCascadePatch(p, { includeContacts: false, includeOrtu: false })
+      );
+    }
+    if (scope === "all" || scope === "guru" || scope === "dudi" || scope === "placements" || scope === "siswa_pkl" || scope === "sertifikat") {
+      const nisDigits = stripNisSymbols(patch.NIS || pickField(p, "NIS", "nis"));
+      const reqRef = nisDigits ? ctx.pengajuanByNis.get(nisDigits) : void 0;
+      const rawCurrDudiId = pickField(p, "ID_DUDI", "idDudi");
+      const currDudiId = /^(PLT|MON|IZN|TRB|PGL)-/i.test(rawCurrDudiId) ? "" : rawCurrDudiId;
       const currDudiName = pickField(p, "Nama_DUDI", "namaDudi", "DUDI_Tujuan");
-      const matchedDudi = resolveDudiRecord(currDudiId, currDudiName) || (reqRef ? resolveDudiRecord(reqRef.idDudi, reqRef.dudiTujuan) : void 0);
-      const nextDudiId = matchedDudi ? pickField(matchedDudi, "ID", "id") : currDudiId;
+      const matchedDudi = ctx.resolveDudiRecord(currDudiId, currDudiName) || (reqRef ? ctx.resolveDudiRecord(reqRef.idDudi, reqRef.dudiTujuan) : void 0);
+      const rawNextDudiId = matchedDudi ? pickField(matchedDudi, "ID", "id") : currDudiId;
+      const nextDudiId = /^(PLT|MON|IZN|TRB|PGL)-/i.test(rawNextDudiId) ? "" : rawNextDudiId;
       const nextDudiName = matchedDudi ? pickField(matchedDudi, "Nama_DUDI", "namaDudi") : "";
-      const currGuruId = pickField(p, "ID_Guru_Pendamping", "idGuruPendamping");
+      const isClosedPlacement = CLOSED_STATUSES.has(
+        normRel(pickField(p, "Status_Penempatan", "statusPenempatan"))
+      );
+      const rawCurrGuruId = pickField(p, "ID_Guru_Pendamping", "idGuruPendamping");
+      const currGuruId = /^(PLT|MON|IZN|TRB|PGL|DUD)-/i.test(rawCurrGuruId) ? "" : rawCurrGuruId;
       const currGuruName = pickField(p, "Guru_Pendamping", "guruPendamping");
-      const matchedGuru = resolveGuruRecord(currGuruId, currGuruName) || (matchedDudi ? resolveGuruRecord(
+      const existingGuru = ctx.resolveGuruRecord(currGuruId, currGuruName);
+      const dudiGuru = matchedDudi ? ctx.resolveGuruRecord(
         pickField(matchedDudi, "ID_Guru_Pendamping", "idGuruPendamping"),
         pickField(matchedDudi, "Guru_Pendamping", "guruPendamping")
-      ) : void 0) || (reqRef ? resolveGuruRecord(reqRef.idGuru, reqRef.guruPendamping) : void 0);
-      const nextGuruId = matchedGuru ? pickField(matchedGuru, "ID", "ID_Guru", "idGuru", "id") : "";
+      ) : void 0;
+      const reqGuru = reqRef ? ctx.resolveGuruRecord(reqRef.idGuru, reqRef.guruPendamping) : void 0;
+      const matchedGuru = scope === "dudi" && !isClosedPlacement ? dudiGuru || existingGuru || reqGuru : existingGuru || dudiGuru || reqGuru;
+      const rawNextGuruId = matchedGuru ? pickField(matchedGuru, "ID", "ID_Guru", "idGuru", "id") : "";
+      const nextGuruId = /^(PLT|MON|IZN|TRB|PGL|DUD)-/i.test(rawNextGuruId) ? "" : rawNextGuruId;
       const nextGuruName = matchedGuru ? pickField(matchedGuru, "Nama_Lengkap", "Nama_Guru", "namaGuru", "nama") : "";
-      const needsDudiUpdate = Boolean(nextDudiId && nextDudiId !== currDudiId) || Boolean(nextDudiName && nextDudiName !== currDudiName);
-      const needsGuruUpdate = Boolean(nextGuruId && nextGuruId !== currGuruId) || Boolean(nextGuruName && nextGuruName !== currGuruName);
-      if (needsDudiUpdate || needsGuruUpdate) {
-        placementUpdates.push({
-          id: pId,
-          ID_Penempatan: pId,
-          _sheetRowNumber: p._sheetRowNumber,
-          ...nextDudiId ? { ID_DUDI: nextDudiId, idDudi: nextDudiId } : {},
-          ...nextDudiName ? { Nama_DUDI: nextDudiName, namaDudi: nextDudiName } : {},
-          ...nextGuruId ? { ID_Guru_Pendamping: nextGuruId, idGuruPendamping: nextGuruId } : {},
-          ...nextGuruName ? { Guru_Pendamping: nextGuruName, guruPendamping: nextGuruName } : {}
-        });
-        if (nextDudiId) p.ID_DUDI = nextDudiId;
-        if (nextGuruId) p.ID_Guru_Pendamping = nextGuruId;
+      if (nextDudiId && nextDudiId !== rawCurrDudiId) {
+        patch.ID_DUDI = nextDudiId;
+        patch.idDudi = nextDudiId;
+        p.ID_DUDI = nextDudiId;
+      }
+      if (nextDudiName && nextDudiName !== currDudiName) {
+        patch.Nama_DUDI = nextDudiName;
+        patch.namaDudi = nextDudiName;
+      }
+      if (nextGuruId && nextGuruId !== rawCurrGuruId) {
+        patch.ID_Guru_Pendamping = nextGuruId;
+        patch.idGuruPendamping = nextGuruId;
+        p.ID_Guru_Pendamping = nextGuruId;
+      }
+      if (nextGuruName && nextGuruName !== currGuruName) {
+        patch.Guru_Pendamping = nextGuruName;
+        patch.guruPendamping = nextGuruName;
       }
     }
-  }
-  if (scope === "all" || scope === "guru" || scope === "dudi" || scope === "monitoring" || scope === "sertifikat") {
-    for (const m of monitoringList) {
-      const mId = pickField(m, "ID_Monitoring", "idMonitoring", "id");
-      if (!mId) continue;
-      const nisDigits = stripNisSymbols(pickField(m, "NIS", "nis"));
-      const plt = nisDigits ? placementByNis.get(nisDigits) : void 0;
-      const reqRef = nisDigits ? pengajuanByNis.get(nisDigits) : void 0;
-      const currPltId = pickField(m, "ID_Penempatan", "idPenempatan");
-      const pltCanonicalId = plt ? pickField(plt, "ID_Penempatan", "idPenempatan", "id") : "";
-      const nextPltId = pltCanonicalId && (!currPltId || currPltId.startsWith("PLT-2")) ? pltCanonicalId : currPltId;
-      const currNisRaw = pickField(m, "NIS", "nis");
-      const nextNis = currNisRaw || (plt ? stripNisSymbols(pickField(plt, "NIS", "nis")) : "");
-      const currDudiId = pickField(m, "ID_DUDI", "idDudi");
-      const currDudiName = pickField(m, "DUDI_Tujuan", "dudiTujuan");
-      const matchedDudi = resolveDudiRecord(currDudiId, currDudiName) || (plt ? resolveDudiRecord(
-        pickField(plt, "ID_DUDI", "idDudi"),
-        pickField(plt, "Nama_DUDI", "namaDudi", "DUDI_Tujuan")
-      ) : void 0) || (reqRef ? resolveDudiRecord(reqRef.idDudi, reqRef.dudiTujuan) : void 0);
-      const nextDudiId = matchedDudi ? pickField(matchedDudi, "ID", "id") : currDudiId;
-      const nextDudiName = matchedDudi ? pickField(matchedDudi, "Nama_DUDI", "namaDudi") : "";
-      const currGuruId = pickField(m, "ID_Guru_Pendamping", "idGuruPendamping");
-      const currGuruName = pickField(m, "Guru_Pendamping", "guruPendamping");
-      const matchedGuru = resolveGuruRecord(currGuruId, currGuruName) || (plt ? resolveGuruRecord(
-        pickField(plt, "ID_Guru_Pendamping", "idGuruPendamping"),
-        pickField(plt, "Guru_Pendamping", "guruPendamping")
-      ) : void 0) || (matchedDudi ? resolveGuruRecord(
-        pickField(matchedDudi, "ID_Guru_Pendamping", "idGuruPendamping"),
-        pickField(matchedDudi, "Guru_Pendamping", "guruPendamping")
-      ) : void 0) || (reqRef ? resolveGuruRecord(reqRef.idGuru, reqRef.guruPendamping) : void 0);
-      const nextGuruId = matchedGuru ? pickField(matchedGuru, "ID", "ID_Guru", "idGuru", "id") : "";
-      const nextGuruName = matchedGuru ? pickField(matchedGuru, "Nama_Lengkap", "Nama_Guru", "namaGuru", "nama") : "";
-      const needsPltUpdate = Boolean(nextPltId && nextPltId !== currPltId);
-      const needsNisUpdate = Boolean(nextNis && !currNisRaw);
-      const needsDudiUpdate = Boolean(nextDudiId && nextDudiId !== currDudiId) || Boolean(nextDudiName && nextDudiName !== currDudiName);
-      const needsGuruUpdate = Boolean(nextGuruId && nextGuruId !== currGuruId) || Boolean(nextGuruName && nextGuruName !== currGuruName);
-      if (needsPltUpdate || needsNisUpdate || needsDudiUpdate || needsGuruUpdate) {
-        monitoringUpdates.push({
-          id: mId,
-          ID_Monitoring: mId,
-          _sheetRowNumber: m._sheetRowNumber,
-          ...nextPltId ? { ID_Penempatan: nextPltId, idPenempatan: nextPltId } : {},
-          ...needsNisUpdate ? { NIS: nextNis, nis: nextNis } : {},
-          ...nextDudiId ? { ID_DUDI: nextDudiId, idDudi: nextDudiId } : {},
-          ...nextDudiName ? { DUDI_Tujuan: nextDudiName, dudiTujuan: nextDudiName } : {},
-          ...nextGuruId ? { ID_Guru_Pendamping: nextGuruId, idGuruPendamping: nextGuruId } : {},
-          ...nextGuruName ? { Guru_Pendamping: nextGuruName, guruPendamping: nextGuruName } : {}
-        });
-      }
+    if (Object.keys(patch).length > 0) {
+      mergeRowPatch(
+        placementPatchMap,
+        pId,
+        { ID_Penempatan: pId, _sheetRowNumber: p._sheetRowNumber },
+        patch
+      );
     }
   }
-  if (scope === "all" || scope === "guru" || scope === "dudi") {
-    for (const ls of logSuratList) {
-      const lsId = pickField(ls, "ID_Terbit", "idTerbit", "id");
-      if (!lsId) continue;
-      const currDudiId = pickField(ls, "ID_DUDI", "idDudi");
-      const currDudiName = pickField(ls, "Nama_DUDI", "namaDudi");
-      const matchedDudi = resolveDudiRecord(currDudiId, currDudiName);
-      const nextDudiId = matchedDudi ? pickField(matchedDudi, "ID", "id") : currDudiId;
-      const nextDudiName = matchedDudi ? pickField(matchedDudi, "Nama_DUDI", "namaDudi") : "";
-      const currGuruId = pickField(ls, "ID_Guru_Pendamping", "idGuruPendamping");
-      const currGuruName = pickField(ls, "Guru_Pendamping", "guruPendamping");
-      const matchedGuru = resolveGuruRecord(currGuruId, currGuruName) || (matchedDudi ? resolveGuruRecord(
-        pickField(matchedDudi, "ID_Guru_Pendamping", "idGuruPendamping"),
-        pickField(matchedDudi, "Guru_Pendamping", "guruPendamping")
-      ) : void 0);
-      const nextGuruId = matchedGuru ? pickField(matchedGuru, "ID", "ID_Guru", "idGuru", "id") : "";
-      const nextGuruName = matchedGuru ? pickField(matchedGuru, "Nama_Lengkap", "Nama_Guru", "namaGuru", "nama") : "";
-      const needsDudiUpdate = Boolean(nextDudiId && nextDudiId !== currDudiId) || Boolean(nextDudiName && nextDudiName !== currDudiName);
-      const needsGuruUpdate = Boolean(nextGuruId && nextGuruId !== currGuruId) || Boolean(nextGuruName && nextGuruName !== currGuruName);
-      if (needsDudiUpdate || needsGuruUpdate) {
-        logSuratUpdates.push({
-          id: lsId,
-          ID_Terbit: lsId,
-          _sheetRowNumber: ls._sheetRowNumber,
-          ...nextDudiId ? { ID_DUDI: nextDudiId, idDudi: nextDudiId } : {},
-          ...nextDudiName ? { Nama_DUDI: nextDudiName, namaDudi: nextDudiName } : {},
-          ...nextGuruId ? { ID_Guru_Pendamping: nextGuruId, idGuruPendamping: nextGuruId } : {},
-          ...nextGuruName ? { Guru_Pendamping: nextGuruName, guruPendamping: nextGuruName } : {}
-        });
+}
+function collectMonitoringPatches(scope, monitoringList, ctx, monitoringPatchMap) {
+  if (scope !== "all" && scope !== "siswa" && scope !== "guru" && scope !== "dudi" && scope !== "monitoring" && scope !== "siswa_pkl" && scope !== "placements" && scope !== "sertifikat") {
+    return;
+  }
+  for (const m of monitoringList) {
+    const mId = pickField(m, "ID_Monitoring", "idMonitoring", "id");
+    if (!mId) continue;
+    const patch = {};
+    if (scope === "all" || scope === "siswa" || scope === "monitoring" || scope === "siswa_pkl" || scope === "placements") {
+      Object.assign(
+        patch,
+        ctx.collectStudentCascadePatch(m, { includeContacts: false, includeOrtu: false })
+      );
+    }
+    const nisDigits = stripNisSymbols(patch.NIS || pickField(m, "NIS", "nis"));
+    const plt = nisDigits ? ctx.placementByNis.get(nisDigits) : void 0;
+    const reqRef = nisDigits ? ctx.pengajuanByNis.get(nisDigits) : void 0;
+    const currPltId = pickField(m, "ID_Penempatan", "idPenempatan");
+    const pltCanonicalId = plt ? pickField(plt, "ID_Penempatan", "idPenempatan", "id") : "";
+    const nextPltId = pltCanonicalId && (!currPltId || currPltId.startsWith("PLT-2") || currPltId === mId || currPltId.startsWith("MON-")) ? pltCanonicalId : currPltId;
+    const currNisRaw = pickField(m, "NIS", "nis");
+    const nextNis = currNisRaw || (plt ? stripNisSymbols(pickField(plt, "NIS", "nis")) : "");
+    const currDudiId = pickField(m, "ID_DUDI", "idDudi");
+    const currDudiName = pickField(m, "DUDI_Tujuan", "dudiTujuan");
+    const matchedDudi = ctx.resolveDudiRecord(currDudiId, currDudiName) || (plt ? ctx.resolveDudiRecord(
+      pickField(plt, "ID_DUDI", "idDudi"),
+      pickField(plt, "Nama_DUDI", "namaDudi", "DUDI_Tujuan")
+    ) : void 0) || (reqRef ? ctx.resolveDudiRecord(reqRef.idDudi, reqRef.dudiTujuan) : void 0);
+    const nextDudiId = matchedDudi ? pickField(matchedDudi, "ID", "id") : currDudiId;
+    const nextDudiName = matchedDudi ? pickField(matchedDudi, "Nama_DUDI", "namaDudi") : "";
+    const isClosedPlt = plt && CLOSED_STATUSES.has(normRel(pickField(plt, "Status_Penempatan", "statusPenempatan")));
+    const currGuruId = pickField(m, "ID_Guru_Pendamping", "idGuruPendamping");
+    const currGuruName = pickField(m, "Guru_Pendamping", "guruPendamping");
+    const existingGuru = ctx.resolveGuruRecord(currGuruId, currGuruName);
+    const pltGuru = plt ? ctx.resolveGuruRecord(
+      pickField(plt, "ID_Guru_Pendamping", "idGuruPendamping"),
+      pickField(plt, "Guru_Pendamping", "guruPendamping")
+    ) : void 0;
+    const dudiGuru = matchedDudi ? ctx.resolveGuruRecord(
+      pickField(matchedDudi, "ID_Guru_Pendamping", "idGuruPendamping"),
+      pickField(matchedDudi, "Guru_Pendamping", "guruPendamping")
+    ) : void 0;
+    const reqGuru = reqRef ? ctx.resolveGuruRecord(reqRef.idGuru, reqRef.guruPendamping) : void 0;
+    const matchedGuru = scope === "dudi" && !isClosedPlt ? dudiGuru || pltGuru || existingGuru || reqGuru : existingGuru || pltGuru || dudiGuru || reqGuru;
+    const nextGuruId = matchedGuru ? pickField(matchedGuru, "ID", "ID_Guru", "idGuru", "id") : "";
+    const nextGuruName = matchedGuru ? pickField(matchedGuru, "Nama_Lengkap", "Nama_Guru", "namaGuru", "nama") : "";
+    if (nextPltId && nextPltId !== currPltId) {
+      patch.ID_Penempatan = nextPltId;
+      patch.idPenempatan = nextPltId;
+    }
+    if (nextNis && !currNisRaw) {
+      patch.NIS = nextNis;
+      patch.nis = nextNis;
+    }
+    if (nextDudiId && nextDudiId !== currDudiId) {
+      patch.ID_DUDI = nextDudiId;
+      patch.idDudi = nextDudiId;
+    }
+    if (nextDudiName && nextDudiName !== currDudiName) {
+      patch.DUDI_Tujuan = nextDudiName;
+      patch.dudiTujuan = nextDudiName;
+    }
+    if (matchedDudi && rowHasCol(m, "Alamat_DUDI", "alamatDudi")) {
+      const dAlamat = pickField(matchedDudi, "Alamat", "alamat");
+      if (dAlamat && dAlamat !== "-" && dAlamat !== pickField(m, "Alamat_DUDI", "alamatDudi")) {
+        patch.Alamat_DUDI = dAlamat;
+        patch.alamatDudi = dAlamat;
       }
     }
+    if (nextGuruId && nextGuruId !== currGuruId) {
+      patch.ID_Guru_Pendamping = nextGuruId;
+      patch.idGuruPendamping = nextGuruId;
+    }
+    if (nextGuruName && nextGuruName !== currGuruName) {
+      patch.Guru_Pendamping = nextGuruName;
+      patch.guruPendamping = nextGuruName;
+    }
+    if (Object.keys(patch).length > 0) {
+      mergeRowPatch(
+        monitoringPatchMap,
+        mId,
+        { ID_Monitoring: mId, _sheetRowNumber: m._sheetRowNumber },
+        patch
+      );
+    }
   }
-  const [
-    flushedJurusan,
-    flushedDudi,
-    flushedKelas,
-    flushedSiswa,
-    flushedPengajuan,
-    ,
-    flushedPlacements,
-    flushedMonitoring,
-    flushedLogSurat
-  ] = await Promise.all([
-    flushBulkUpdates("Master_Jurusan", jurusanUpdates),
-    flushBulkUpdates("Master_DUDI", dudiUpdates),
-    flushBulkUpdates("Master_Kelas_Walas", kelasUpdates),
-    flushBulkUpdates("Master_Siswa_XI", siswaUpdates),
-    flushBulkUpdates("Data_Pengajuan_PKL", pengajuanUpdates),
-    flushBulkUpdates("Data_Perizinan_PKL", perizinanUpdates),
-    flushBulkUpdates("data_plotting", placementUpdates),
-    flushBulkUpdates("Monitoring_5_Tahap", monitoringUpdates),
-    flushBulkUpdates("Log_Penerbitan_Surat", logSuratUpdates)
-  ]);
-  updatedDudi = flushedDudi;
-  updatedKelas = flushedKelas;
-  updatedJurusan = flushedJurusan + flushedSiswa;
-  updatedPlacements = flushedPlacements;
-  if (scope === "guru") {
-    updatedGuru = flushedJurusan + flushedDudi + flushedPengajuan + flushedPlacements + flushedMonitoring + flushedLogSurat;
+}
+function collectLogSuratPatches(scope, logSuratList, ctx, logSuratPatchMap) {
+  if (scope !== "all" && scope !== "guru" && scope !== "dudi") {
+    return;
   }
+  for (const ls of logSuratList) {
+    const lsId = pickField(ls, "ID_Terbit", "idTerbit", "id");
+    if (!lsId) continue;
+    const currDudiId = pickField(ls, "ID_DUDI", "idDudi");
+    const currDudiName = pickField(ls, "Nama_DUDI", "namaDudi");
+    const embeddedDudiMatch = lsId.match(/^TRB-(dudi_[^-]+)-/i);
+    const matchedDudi = ctx.resolveDudiRecord(currDudiId, currDudiName) || (embeddedDudiMatch ? ctx.dudiById.get(embeddedDudiMatch[1]) : void 0);
+    const nextDudiId = matchedDudi ? pickField(matchedDudi, "ID", "id") : currDudiId;
+    const nextDudiName = matchedDudi ? pickField(matchedDudi, "Nama_DUDI", "namaDudi") : "";
+    const currGuruId = pickField(ls, "ID_Guru_Pendamping", "idGuruPendamping");
+    const currGuruName = pickField(ls, "Guru_Pendamping", "guruPendamping");
+    const existingGuru = ctx.resolveGuruRecord(currGuruId, currGuruName);
+    const dudiGuru = matchedDudi ? ctx.resolveGuruRecord(
+      pickField(matchedDudi, "ID_Guru_Pendamping", "idGuruPendamping"),
+      pickField(matchedDudi, "Guru_Pendamping", "guruPendamping")
+    ) : void 0;
+    const matchedGuru = scope === "dudi" ? dudiGuru || existingGuru : existingGuru || dudiGuru;
+    const nextGuruId = matchedGuru ? pickField(matchedGuru, "ID", "ID_Guru", "idGuru", "id") : "";
+    const nextGuruName = matchedGuru ? pickField(matchedGuru, "Nama_Lengkap", "Nama_Guru", "namaGuru", "nama") : "";
+    const patch = {};
+    if (nextDudiId && nextDudiId !== currDudiId) {
+      patch.ID_DUDI = nextDudiId;
+      patch.idDudi = nextDudiId;
+    }
+    if (nextDudiName && nextDudiName !== currDudiName) {
+      patch.Nama_DUDI = nextDudiName;
+      patch.namaDudi = nextDudiName;
+    }
+    if (nextGuruId && nextGuruId !== currGuruId) {
+      patch.ID_Guru_Pendamping = nextGuruId;
+      patch.idGuruPendamping = nextGuruId;
+    }
+    if (nextGuruName && nextGuruName !== currGuruName) {
+      patch.Guru_Pendamping = nextGuruName;
+      patch.guruPendamping = nextGuruName;
+    }
+    if (Object.keys(patch).length > 0) {
+      mergeRowPatch(
+        logSuratPatchMap,
+        lsId,
+        { ID_Terbit: lsId, _sheetRowNumber: ls._sheetRowNumber },
+        patch
+      );
+    }
+  }
+}
+
+// server/services/relationRecalculator.ts
+var TRANSACTIONAL_SHEETS = /* @__PURE__ */ new Set([
+  "Data_Pengajuan_PKL",
+  "Data_Perizinan_PKL",
+  "data_plotting",
+  "Monitoring_5_Tahap",
+  "Log_Penerbitan_Surat"
+]);
+var DOWNSTREAM_RELATIONAL_SCOPES = /* @__PURE__ */ new Set([
+  "all",
+  "siswa",
+  "jurusan",
+  "guru",
+  "dudi",
+  "placements",
+  "siswa_pkl",
+  "pengajuan",
+  "perizinan",
+  "sertifikat"
+]);
+async function recalculateAllRelations(scopeParam = "all", forceRefresh = false, mutationHint, options) {
+  const scope = String(scopeParam || "all").toLowerCase();
+  const neededTables = getTablesForRelationScope(scope);
+  const { sheets } = await fetchBatchSheetsViaGas(
+    neededTables,
+    TRANSACTIONAL_SHEETS,
+    forceRefresh
+  );
+  const ctx = buildRelationLookupContext(sheets, mutationHint);
+  const jurusanPatchMap = /* @__PURE__ */ new Map();
+  const dudiPatchMap = /* @__PURE__ */ new Map();
+  const kelasPatchMap = /* @__PURE__ */ new Map();
+  const siswaPatchMap = /* @__PURE__ */ new Map();
+  const pengajuanPatchMap = /* @__PURE__ */ new Map();
+  const perizinanPatchMap = /* @__PURE__ */ new Map();
+  const placementPatchMap = /* @__PURE__ */ new Map();
+  const monitoringPatchMap = /* @__PURE__ */ new Map();
+  const logSuratPatchMap = /* @__PURE__ */ new Map();
+  collectDudiAndJurusanPatches(
+    scope,
+    sheets["Master_DUDI"] || [],
+    sheets["Master_Jurusan"] || [],
+    ctx,
+    dudiPatchMap,
+    jurusanPatchMap
+  );
+  collectKelasAndSiswaPatches(
+    scope,
+    sheets["Master_Kelas_Walas"] || [],
+    sheets["Master_Siswa_XI"] || [],
+    ctx,
+    kelasPatchMap,
+    siswaPatchMap
+  );
+  if (DOWNSTREAM_RELATIONAL_SCOPES.has(scope)) {
+    collectPengajuanPatches(scope, sheets["Data_Pengajuan_PKL"] || [], ctx, pengajuanPatchMap);
+    collectPerizinanPatches(scope, sheets["Data_Perizinan_PKL"] || [], ctx, perizinanPatchMap);
+    collectPlacementPatches(scope, sheets["data_plotting"] || [], ctx, placementPatchMap);
+  }
+  collectMonitoringPatches(
+    scope,
+    sheets["Monitoring_5_Tahap"] || [],
+    ctx,
+    monitoringPatchMap
+  );
+  collectLogSuratPatches(
+    scope,
+    sheets["Log_Penerbitan_Surat"] || [],
+    ctx,
+    logSuratPatchMap
+  );
+  const flushTasks = [
+    ["Master_Jurusan", Array.from(jurusanPatchMap.values())],
+    ["Master_DUDI", Array.from(dudiPatchMap.values())],
+    ["Master_Kelas_Walas", Array.from(kelasPatchMap.values())],
+    ["Master_Siswa_XI", Array.from(siswaPatchMap.values())],
+    ["Data_Pengajuan_PKL", Array.from(pengajuanPatchMap.values())],
+    ["Data_Perizinan_PKL", Array.from(perizinanPatchMap.values())],
+    ["data_plotting", Array.from(placementPatchMap.values())],
+    ["Monitoring_5_Tahap", Array.from(monitoringPatchMap.values())],
+    ["Log_Penerbitan_Surat", Array.from(logSuratPatchMap.values())]
+  ];
+  const flushedCounts = {};
+  const nonEmptyTasks = flushTasks.filter(([, list]) => list.length > 0);
+  const MAX_CONCURRENT_FLUSHES = 2;
+  let taskCursor = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(MAX_CONCURRENT_FLUSHES, nonEmptyTasks.length) }, async () => {
+      while (taskCursor < nonEmptyTasks.length) {
+        const idx = taskCursor++;
+        const [sheetKey, list] = nonEmptyTasks[idx];
+        flushedCounts[sheetKey] = await flushBulkUpdates(sheetKey, list);
+      }
+    })
+  );
+  const flushedJurusan = flushedCounts["Master_Jurusan"] || 0;
+  const flushedDudi = flushedCounts["Master_DUDI"] || 0;
+  const flushedKelas = flushedCounts["Master_Kelas_Walas"] || 0;
+  const flushedSiswa = flushedCounts["Master_Siswa_XI"] || 0;
+  const flushedPengajuan = flushedCounts["Data_Pengajuan_PKL"] || 0;
+  const flushedPerizinan = flushedCounts["Data_Perizinan_PKL"] || 0;
+  const flushedPlacements = flushedCounts["data_plotting"] || 0;
+  const flushedMonitoring = flushedCounts["Monitoring_5_Tahap"] || 0;
+  const flushedLogSurat = flushedCounts["Log_Penerbitan_Surat"] || 0;
+  const updatedTables = [
+    flushedJurusan > 0 ? "Master_Jurusan" : "",
+    flushedDudi > 0 ? "Master_DUDI" : "",
+    flushedKelas > 0 ? "Master_Kelas_Walas" : "",
+    flushedSiswa > 0 ? "Master_Siswa_XI" : "",
+    flushedPengajuan > 0 ? "Data_Pengajuan_PKL" : "",
+    flushedPerizinan > 0 ? "Data_Perizinan_PKL" : "",
+    flushedPlacements > 0 ? "data_plotting" : "",
+    flushedMonitoring > 0 ? "Monitoring_5_Tahap" : "",
+    flushedLogSurat > 0 ? "Log_Penerbitan_Surat" : ""
+  ].filter(Boolean);
+  const updatedGuru = scope === "guru" ? flushedJurusan + flushedDudi + flushedPengajuan + flushedPlacements + flushedMonitoring + flushedLogSurat : 0;
   let formulasApplied = false;
-  if (scope === "all") {
+  if (scope === "all" && options?.applyFormulas) {
     const migRes = await callGasCustomAction("MIGRATE_RELATIONAL_FORMULAS").catch(() => null);
     formulasApplied = Boolean(migRes?.data?.status === "success" || migRes?.data?.success === true);
-  }
-  if (scope === "all") {
     await invalidateServerCaches();
+  } else if (scope === "all") {
+    await invalidateServerCaches();
+  } else if (updatedTables.length > 0) {
+    await Promise.all(updatedTables.map((tbl) => invalidateServerCaches(tbl)));
   }
   return {
-    updatedPlacements,
-    updatedDudi,
+    updatedPlacements: flushedPlacements,
+    updatedDudi: flushedDudi,
     updatedGuru,
-    updatedJurusan,
-    updatedKelas,
+    updatedJurusan: flushedJurusan + flushedSiswa,
+    updatedKelas: flushedKelas,
+    updatedTables,
     formulasApplied
   };
 }
@@ -4585,7 +6042,7 @@ function ensureRestMutationAllowed(res, role, tableName, verb) {
     return false;
   }
   if (role === "Waka") {
-    if (lowerTable === "monitoring_5_tahap" && verb === "UPDATE") {
+    if (lowerTable === "monitoring_5_tahap" && (verb === "UPDATE" || verb === "BULK_UPDATE")) {
       return true;
     }
     res.status(403).json({
@@ -4607,7 +6064,7 @@ function ensureRestMutationAllowed(res, role, tableName, verb) {
     return false;
   }
   if (role === "Kakomli") {
-    const allowedKakomliWrite = lowerTable === "monitoring_5_tahap" && verb === "UPDATE" || lowerTable === "data_pengajuan_pkl" && (verb === "UPDATE" || verb === "BULK_UPDATE") || lowerTable === "master_siswa_xi" && (verb === "UPDATE" || verb === "BULK_UPDATE") || lowerTable === "data_perizinan_pkl" && (verb === "CREATE" || verb === "IMPORT");
+    const allowedKakomliWrite = lowerTable === "monitoring_5_tahap" && (verb === "UPDATE" || verb === "BULK_UPDATE") || lowerTable === "data_pengajuan_pkl" && (verb === "UPDATE" || verb === "BULK_UPDATE") || lowerTable === "master_siswa_xi" && (verb === "UPDATE" || verb === "BULK_UPDATE") || lowerTable === "data_perizinan_pkl" && (verb === "CREATE" || verb === "IMPORT");
     if (allowedKakomliWrite) {
       return true;
     }
@@ -4679,9 +6136,14 @@ function registerRestApiRoutes(app2) {
       const mutationHint = rawHint && typeof rawHint === "object" ? {
         mutatedId: typeof rawHint.mutatedId === "string" ? rawHint.mutatedId : void 0,
         previousName: typeof rawHint.previousName === "string" ? rawHint.previousName : void 0,
-        nextName: typeof rawHint.nextName === "string" ? rawHint.nextName : void 0
+        nextName: typeof rawHint.nextName === "string" ? rawHint.nextName : void 0,
+        previousNis: typeof rawHint.previousNis === "string" ? rawHint.previousNis : void 0,
+        nextNis: typeof rawHint.nextNis === "string" ? rawHint.nextNis : void 0,
+        previousCode: typeof rawHint.previousCode === "string" ? rawHint.previousCode : void 0,
+        nextCode: typeof rawHint.nextCode === "string" ? rawHint.nextCode : void 0
       } : void 0;
-      const summary = await recalculateAllRelations(scope, forceRefresh, mutationHint);
+      const applyFormulas = Boolean(req.body?.applyFormulas);
+      const summary = await recalculateAllRelations(scope, forceRefresh, mutationHint, { applyFormulas });
       return res.json({ success: true, summary });
     } catch (err) {
       handlePortalError(res, err);
@@ -5069,90 +6531,7 @@ function validateGoogleMapsUrl(rawInput) {
   };
 }
 
-// src/core/utils/jurusanHelpers.ts
-function matchJurusanItem(rawJurusan, jur) {
-  const target = String(rawJurusan || "").trim().toLowerCase();
-  if (!target || target === "-") return false;
-  const idVal = String(jur.id || "").trim().toLowerCase();
-  const kode = String(jur.kode || "").trim().toLowerCase();
-  const nama = String(jur.nama || "").trim().toLowerCase();
-  return idVal !== "" && target === idVal || kode !== "" && target === kode || nama !== "" && target === nama || kode.length >= 2 && (target.startsWith(`${kode} `) || target.includes(`(${kode})`) || new RegExp(`\\b${kode.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(target)) || nama.length >= 4 && (target.includes(nama) || nama.includes(target));
-}
-
-// src/core/utils/monitoringHelpers.ts
-function normalizeMonitoringVerificationStatus(statusRaw) {
-  const low = String(statusRaw ?? "").trim().toLowerCase();
-  if (!low || low.includes("belum")) return "Belum Terlaksana";
-  if (low.includes("hubin")) return "Tervalidasi Hubin";
-  if (low.includes("kakomli")) return "Tervalidasi Kakomli";
-  return "Terlaksana";
-}
-function isStageFullyVerified(statusRaw) {
-  return normalizeMonitoringVerificationStatus(statusRaw) === "Tervalidasi Hubin";
-}
-function extractStageNumber(tahapRaw) {
-  const s = String(tahapRaw ?? "").trim();
-  if (!s) return 0;
-  const lower = s.toLowerCase();
-  if (lower.includes("pengantaran")) return 1;
-  if (lower.includes("penarikan")) return 8;
-  const monMatch = lower.match(/monitoring\s*([1-6])\b/);
-  if (monMatch) {
-    return Number(monMatch[1]) + 1;
-  }
-  const prefixMatch = s.match(/^([1-8])\b/);
-  if (prefixMatch) return Number(prefixMatch[1]);
-  const tahapMatch = lower.match(/tahap\s*([1-8])\b/);
-  if (tahapMatch) return Number(tahapMatch[1]);
-  return 0;
-}
-function getStageValueByNumber(num) {
-  const found = MONITORING_STAGES.find((st) => st.num === num);
-  return found ? found.value : MONITORING_STAGES[0].value;
-}
-function calculateEqualWeightedAverage(k3lh, softskill, teknis, alurBisnis) {
-  const avg = (Number(k3lh) + Number(softskill) + Number(teknis) + Number(alurBisnis)) / 4;
-  return Math.round(avg * 10) / 10;
-}
-function getPredikatFromScore(score) {
-  if (score >= 88) return "Sangat Baik (A)";
-  if (score >= 78) return "Baik (B)";
-  if (score >= 68) return "Cukup (C)";
-  return "Kurang (D)";
-}
-function toSafeInt(val, fallback = 0) {
-  const n = Number(val);
-  if (Number.isNaN(n) || !Number.isFinite(n)) return fallback;
-  return Math.max(0, Math.round(n));
-}
-function toSafeScore(val) {
-  if (val === void 0 || val === null || String(val).trim() === "") return null;
-  const n = Number(val);
-  if (Number.isNaN(n) || !Number.isFinite(n) || n <= 0) return null;
-  return Math.min(100, Math.max(0, Math.round(n * 10) / 10));
-}
-function parseAttendanceFromRow(row) {
-  const colSakit = row.Sakit ?? row.sakit;
-  const colIzin = row.Izin ?? row.izin;
-  const colAlpha = row.Alpha ?? row.alpha ?? row.alfa;
-  if (colSakit !== void 0 && colSakit !== "" || colIzin !== void 0 && colIzin !== "" || colAlpha !== void 0 && colAlpha !== "") {
-    return {
-      sakit: toSafeInt(colSakit, 0),
-      izin: toSafeInt(colIzin, 0),
-      alpha: toSafeInt(colAlpha, 0)
-    };
-  }
-  const note = String(row.Catatan_Kunjungan ?? row.catatanKunjungan ?? "");
-  const match = note.match(/\[Absensi:\s*S=(\d+),\s*I=(\d+),\s*A=(\d+)\]/i);
-  if (match) {
-    return {
-      sakit: toSafeInt(match[1], 0),
-      izin: toSafeInt(match[2], 0),
-      alpha: toSafeInt(match[3], 0)
-    };
-  }
-  return { sakit: 0, izin: 0, alpha: 0 };
-}
+// src/core/monitoring/format0701Parser.ts
 var EMPTY_KONDISI_BENGKEL = {
   volumePekerjaan: "",
   relevansiPekerjaan: "",
@@ -5303,8 +6682,108 @@ function parseFormat0701FromRow(row) {
     ttdSiswa
   };
 }
+function normalizePenarikanKemitraan(raw) {
+  const s = String(raw ?? "").trim().toLowerCase();
+  if (!s) return "";
+  if (s === "bersedia") return "Bersedia";
+  if (s === "evaluasi") return "Evaluasi";
+  if (s === "tidak bersedia" || s === "tidak") return "Tidak Bersedia";
+  return "";
+}
+function normalizePenarikanJurnal(raw) {
+  const s = String(raw ?? "").trim().toLowerCase();
+  if (!s) return "";
+  if (s.includes("sah") || s.includes("sudah")) return "Sudah Disahkan";
+  if (s.includes("belum")) return "Belum Lengkap";
+  return "";
+}
+function normalizePenarikanSertifikat(raw) {
+  const s = String(raw ?? "").trim().toLowerCase();
+  if (!s) return "";
+  if (s.includes("terima") || s.includes("sudah")) return "Sudah Diterima";
+  if (s.includes("proses") || s.includes("sekolah")) return "Diproses Sekolah";
+  if (s.includes("belum")) return "Belum Ada";
+  return "";
+}
+function serializePenarikanTag(data) {
+  const compact = {};
+  if (data.serahTerimaConfirmed) compact.st = true;
+  if (data.rekomendasiKemitraan) compact.rk = data.rekomendasiKemitraan;
+  if (data.jurnalStatus) compact.jn = data.jurnalStatus;
+  if (data.sertifikatStatus) compact.sr = data.sertifikatStatus;
+  if (Object.keys(compact).length === 0) return "";
+  return `[PENARIKAN:${encodeURIComponent(JSON.stringify(compact))}]`;
+}
+function parsePenarikanFromRow(row) {
+  const result = {
+    serahTerimaConfirmed: false,
+    rekomendasiKemitraan: "",
+    jurnalStatus: "",
+    sertifikatStatus: ""
+  };
+  const note = String(row.Catatan_Kunjungan ?? row.catatanKunjungan ?? "");
+  const tagMatch = note.match(/\[PENARIKAN:([^\]]+)\]/i);
+  if (tagMatch && tagMatch[1]) {
+    try {
+      const parsed = JSON.parse(decodeURIComponent(tagMatch[1]));
+      if (parsed && typeof parsed === "object") {
+        if (parsed.st === true) result.serahTerimaConfirmed = true;
+        if (parsed.rk) result.rekomendasiKemitraan = normalizePenarikanKemitraan(parsed.rk);
+        if (parsed.jn) result.jurnalStatus = normalizePenarikanJurnal(parsed.jn);
+        if (parsed.sr) result.sertifikatStatus = normalizePenarikanSertifikat(parsed.sr);
+      }
+    } catch {
+    }
+  }
+  return result;
+}
 function stripStructuredTagsFromNote(noteRaw) {
-  return String(noteRaw ?? "").replace(/\[Absensi:[^\]]*\]/gi, "").replace(/\[Nilai PKL:[^\]]*\]/gi, "").replace(/\[Skor:[^\]]*\]/gi, "").replace(/\[F0701:[^\]]*\]/gi, "").trim();
+  return String(noteRaw ?? "").replace(/\[Absensi:[^\]]*\]/gi, "").replace(/\[Nilai PKL:[^\]]*\]/gi, "").replace(/\[Skor:[^\]]*\]/gi, "").replace(/\[F0701:[^\]]*\]/gi, "").replace(/\[PENARIKAN:[^\]]*\]/gi, "").trim();
+}
+
+// src/core/monitoring/gradeParser.ts
+function calculateEqualWeightedAverage(k3lh, softskill, teknis, alurBisnis) {
+  const avg = (Number(k3lh) + Number(softskill) + Number(teknis) + Number(alurBisnis)) / 4;
+  return Math.round(avg * 10) / 10;
+}
+function getPredikatFromScore(score) {
+  if (score >= 88) return "Sangat Baik (A)";
+  if (score >= 78) return "Baik (B)";
+  if (score >= 68) return "Cukup (C)";
+  return "Kurang (D)";
+}
+function toSafeInt(val, fallback = 0) {
+  const n = Number(val);
+  if (Number.isNaN(n) || !Number.isFinite(n)) return fallback;
+  return Math.max(0, Math.round(n));
+}
+function toSafeScore(val) {
+  if (val === void 0 || val === null || String(val).trim() === "") return null;
+  const n = Number(val);
+  if (Number.isNaN(n) || !Number.isFinite(n) || n <= 0) return null;
+  return Math.min(100, Math.max(0, Math.round(n * 10) / 10));
+}
+function parseAttendanceFromRow(row) {
+  const colSakit = row.Sakit ?? row.sakit;
+  const colIzin = row.Izin ?? row.izin;
+  const colAlpha = row.Alpha ?? row.alpha ?? row.alfa;
+  if (colSakit !== void 0 && colSakit !== "" || colIzin !== void 0 && colIzin !== "" || colAlpha !== void 0 && colAlpha !== "") {
+    return {
+      sakit: toSafeInt(colSakit, 0),
+      izin: toSafeInt(colIzin, 0),
+      alpha: toSafeInt(colAlpha, 0)
+    };
+  }
+  const note = String(row.Catatan_Kunjungan ?? row.catatanKunjungan ?? "");
+  const match = note.match(/\[Absensi:\s*S=(\d+),\s*I=(\d+),\s*A=(\d+)\]/i);
+  if (match) {
+    return {
+      sakit: toSafeInt(match[1], 0),
+      izin: toSafeInt(match[2], 0),
+      alpha: toSafeInt(match[3], 0)
+    };
+  }
+  return { sakit: 0, izin: 0, alpha: 0 };
 }
 function parseGradesFromMonitoringRow(row) {
   const monitoringId = String(row.ID_Monitoring ?? row.idMonitoring ?? row.id ?? "").trim() || void 0;
@@ -5328,7 +6807,7 @@ function parseGradesFromMonitoringRow(row) {
       softskill: softCol,
       teknis: tekCol,
       alurBisnis: bisnisCol,
-      rataRata: avgCol ?? calculateEqualWeightedAverage(k3lhCol, softCol, tekCol, bisnisCol),
+      rataRata: avgCol ?? calculateEqualWeightedAverage(k3lhCol, softskillColOrVal(softCol), tekCol, bisnisCol),
       tahapDiinput: String(row.Tahap ?? row.tahap ?? ""),
       tanggal: normalizeToIsoDate(row.Tanggal_Kunjungan ?? row.tanggalKunjungan ?? "") || String(row.Tanggal_Kunjungan ?? row.tanggalKunjungan ?? "")
     };
@@ -5377,161 +6856,50 @@ function parseGradesFromMonitoringRow(row) {
   }
   return null;
 }
-function buildStudentMonitoringSummary(student, monitoringRows, nilaiRows, lookupIndex) {
-  const norm = (v) => String(v ?? "").trim().toLowerCase();
-  const targetNisRaw = String(student.nis || "").trim();
-  const targetNisDigits = stripNisSymbols(targetNisRaw);
-  const targetPlt = String(student.idPenempatan || "").trim();
-  const targetNama = norm(student.nama);
-  const targetDudi = norm(student.dudi_name);
-  let matchedMonitoring;
-  if (lookupIndex) {
-    const seen = /* @__PURE__ */ new Set();
-    const addCandidate = (rows) => {
-      if (!rows) return;
-      for (const r of rows) seen.add(r);
-    };
-    if (targetNisDigits) addCandidate(lookupIndex.monitoringByNisDigits.get(targetNisDigits));
-    if (targetNisRaw && targetNisRaw !== "-") addCandidate(lookupIndex.monitoringByNisRaw.get(targetNisRaw));
-    if (targetPlt) addCandidate(lookupIndex.monitoringByPlacement.get(targetPlt));
-    for (const row of lookupIndex.groupMonitoringRows) {
-      if (seen.has(row)) continue;
-      const rowDaftar = norm(row.Daftar_Siswa ?? row.daftarSiswa ?? "");
-      const rowDaftarDigits = stripNisSymbols(rowDaftar);
-      const rowNamaSiswa = norm(row.Nama_Siswa ?? row.namaSiswa ?? "");
-      const rowDudi = norm(row.DUDI_Tujuan ?? row.dudiTujuan ?? "");
-      if (targetNisDigits && rowDaftarDigits.includes(targetNisDigits) || targetNisRaw && targetNisRaw !== "-" && rowDaftar.includes(targetNisRaw.toLowerCase()) || targetNama && (rowNamaSiswa === targetNama || rowDaftar.includes(targetNama)) && (!targetDudi || !rowDudi || rowDudi === targetDudi || rowDudi.includes(targetDudi))) {
-        seen.add(row);
-      }
-    }
-    matchedMonitoring = Array.from(seen);
-  } else {
-    matchedMonitoring = (Array.isArray(monitoringRows) ? monitoringRows : []).filter((row) => {
-      const rowNisRaw = String(row.NIS ?? row.nis ?? "").trim();
-      const rowNisDigits = stripNisSymbols(rowNisRaw);
-      const rowPlt = String(row.ID_Penempatan ?? row.idPenempatan ?? "").trim();
-      const rowDaftar = norm(row.Daftar_Siswa ?? row.daftarSiswa ?? "");
-      const rowDaftarDigits = stripNisSymbols(rowDaftar);
-      const rowNamaSiswa = norm(row.Nama_Siswa ?? row.namaSiswa ?? "");
-      const rowDudi = norm(row.DUDI_Tujuan ?? row.dudiTujuan ?? "");
-      if (targetNisDigits && rowNisDigits === targetNisDigits) return true;
-      if (targetNisRaw && targetNisRaw !== "-" && rowNisRaw === targetNisRaw) return true;
-      if (targetPlt && rowPlt && rowPlt === targetPlt) return true;
-      if (targetNisDigits && rowDaftarDigits.includes(targetNisDigits)) return true;
-      if (targetNisRaw && targetNisRaw !== "-" && rowDaftar.includes(targetNisRaw.toLowerCase())) return true;
-      if (targetNama && (rowNamaSiswa === targetNama || rowDaftar.includes(targetNama)) && (!targetDudi || !rowDudi || rowDudi === targetDudi || rowDudi.includes(targetDudi))) {
-        return true;
-      }
-      return false;
-    });
+function softskillColOrVal(val) {
+  return val;
+}
+
+// src/core/utils/jurusanHelpers.ts
+function matchJurusanItem(rawJurusan, jur) {
+  const target = String(rawJurusan || "").trim().toLowerCase();
+  if (!target || target === "-") return false;
+  const idVal = String(jur.id || "").trim().toLowerCase();
+  const kode = String(jur.kode || "").trim().toLowerCase();
+  const nama = String(jur.nama || "").trim().toLowerCase();
+  return idVal !== "" && target === idVal || kode !== "" && target === kode || nama !== "" && target === nama || kode.length >= 2 && (target.startsWith(`${kode} `) || target.includes(`(${kode})`) || new RegExp(`\\b${kode.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(target)) || nama.length >= 4 && (target.includes(nama) || nama.includes(target));
+}
+
+// src/core/monitoring/stagePolicy.ts
+function normalizeMonitoringVerificationStatus(statusRaw) {
+  const low = String(statusRaw ?? "").trim().toLowerCase();
+  if (!low || low.includes("belum")) return "Belum Terlaksana";
+  if (low.includes("hubin")) return "Tervalidasi Hubin";
+  if (low.includes("kakomli")) return "Tervalidasi Kakomli";
+  return "Terlaksana";
+}
+function isStageFullyVerified(statusRaw) {
+  return normalizeMonitoringVerificationStatus(statusRaw) === "Tervalidasi Hubin";
+}
+function extractStageNumber(tahapRaw) {
+  const s = String(tahapRaw ?? "").trim();
+  if (!s) return 0;
+  const lower = s.toLowerCase();
+  if (lower.includes("pengantaran")) return 1;
+  if (lower.includes("penarikan")) return 8;
+  const monMatch = lower.match(/monitoring\s*([1-6])\b/);
+  if (monMatch) {
+    return Number(monMatch[1]) + 1;
   }
-  const stageLogs = {};
-  const completedSet = /* @__PURE__ */ new Set();
-  let submittedGradeSummary = null;
-  for (const row of matchedMonitoring) {
-    const stageNum = extractStageNumber(row.Tahap ?? row.tahap);
-    const status = String(row.Status_Tahap ?? row.statusTahap ?? "Terlaksana").trim();
-    const monitoringId = String(row.ID_Monitoring ?? row.idMonitoring ?? row.id ?? "").trim() || void 0;
-    const isCompleted = stageNum >= 1 && stageNum <= 8 && !status.toLowerCase().includes("belum");
-    if (isCompleted) {
-      completedSet.add(stageNum);
-    }
-    if (stageNum >= 1 && stageNum <= 8) {
-      const att = parseAttendanceFromRow(row);
-      const f0701 = parseFormat0701FromRow(row);
-      stageLogs[stageNum] = {
-        monitoringId,
-        stageNum,
-        tahap: String(row.Tahap ?? row.tahap ?? getStageValueByNumber(stageNum)),
-        sakit: att.sakit,
-        izin: att.izin,
-        alpha: att.alpha,
-        bukuLaporan: f0701.bukuLaporan,
-        aktivitasDp: f0701.aktivitasDp,
-        aktivitasMt: f0701.aktivitasMt,
-        aktivitasKrt: f0701.aktivitasKrt,
-        kompetensiList: f0701.kompetensiList,
-        kondisiBengkel: f0701.kondisiBengkel,
-        ttdSiswa: f0701.ttdSiswa,
-        catatan: stripStructuredTagsFromNote(row.Catatan_Kunjungan ?? row.catatanKunjungan ?? ""),
-        tanggal: normalizeToIsoDate(row.Tanggal_Kunjungan ?? row.tanggalKunjungan ?? "") || String(row.Tanggal_Kunjungan ?? row.tanggalKunjungan ?? ""),
-        status
-      };
-    }
-    const parsedGrade = parseGradesFromMonitoringRow(row);
-    if (parsedGrade && parsedGrade.rataRata > 0) {
-      submittedGradeSummary = parsedGrade;
-    }
-  }
-  const nilaiCandidates = lookupIndex ? (() => {
-    const set = /* @__PURE__ */ new Set();
-    if (targetNisDigits) lookupIndex.nilaiByNisDigits.get(targetNisDigits)?.forEach((x) => set.add(x));
-    if (targetNisRaw && targetNisRaw !== "-") lookupIndex.nilaiByNisRaw.get(targetNisRaw)?.forEach((x) => set.add(x));
-    if (targetPlt) lookupIndex.nilaiByPlacement.get(targetPlt)?.forEach((x) => set.add(x));
-    if (set.size > 0) return Array.from(set);
-    return lookupIndex.allNilaiRows;
-  })() : Array.isArray(nilaiRows) ? nilaiRows : [];
-  if (nilaiCandidates.length > 0) {
-    const matchedNilai = nilaiCandidates.find((n) => {
-      const rowNisRaw = String(n.NIS ?? n.nis ?? "").trim();
-      const rowNisDigits = stripNisSymbols(rowNisRaw);
-      const rowPlt = String(n.ID_Penempatan ?? n.idPenempatan ?? "").trim();
-      const rowNama = norm(n.Nama_Siswa ?? n.namaSiswa ?? "");
-      const k3 = Number(n.Nilai_K3LH ?? n.nilaiK3lh ?? 0) || 0;
-      const ss = Number(n.Nilai_Softskills ?? n.Nilai_Softskill ?? n.nilaiSoftskills ?? n.nilaiSoftskill ?? 0) || 0;
-      const tk = Number(n.Nilai_Hardskills ?? n.Nilai_Kompetensi_Teknis ?? n.nilaiHardskills ?? n.nilaiKompetensiTeknis ?? 0) || 0;
-      const ab = Number(n.Nilai_Alur_Bisnis_Dunia_Kerja ?? n.Nilai_Alur_Bisnis ?? n.nilaiAlurBisnisDuniaKerja ?? n.nilaiAlurBisnis ?? 0) || 0;
-      const rawAvg = Number(
-        n.Nilai_rata_rata ?? n.Nilai_Rata_Rata ?? n.nilaiRataRata ?? n.Nilai_DUDI ?? n.nilaiDudi ?? n.Nilai_Akhir ?? n.nilaiAkhir ?? 0
-      );
-      if (rawAvg <= 0 && (k3 <= 0 || ss <= 0 || tk <= 0 || ab <= 0)) return false;
-      if (targetNisDigits && rowNisDigits === targetNisDigits) return true;
-      if (targetNisRaw && targetNisRaw !== "-" && rowNisRaw === targetNisRaw) return true;
-      if (targetPlt && rowPlt === targetPlt) return true;
-      return Boolean(targetNama && rowNama === targetNama);
-    });
-    if (matchedNilai) {
-      const k3lh = toSafeScore(matchedNilai.Nilai_K3LH ?? matchedNilai.nilaiK3lh);
-      const softskill = toSafeScore(
-        matchedNilai.Nilai_Softskills ?? matchedNilai.Nilai_Softskill ?? matchedNilai.nilaiSoftskills ?? matchedNilai.nilaiSoftskill
-      );
-      const teknis = toSafeScore(
-        matchedNilai.Nilai_Hardskills ?? matchedNilai.Nilai_Kompetensi_Teknis ?? matchedNilai.nilaiHardskills ?? matchedNilai.nilaiKompetensiTeknis
-      );
-      const alurBisnis = toSafeScore(
-        matchedNilai.Nilai_Alur_Bisnis_Dunia_Kerja ?? matchedNilai.Nilai_Alur_Bisnis ?? matchedNilai.nilaiAlurBisnisDuniaKerja ?? matchedNilai.nilaiAlurBisnis
-      );
-      const avgRaw = toSafeScore(
-        matchedNilai.Nilai_rata_rata ?? matchedNilai.Nilai_Rata_Rata ?? matchedNilai.nilaiRataRata ?? matchedNilai.Nilai_DUDI ?? matchedNilai.nilaiDudi ?? matchedNilai.Nilai_Akhir ?? matchedNilai.nilaiAkhir
-      );
-      const computedAvg = k3lh !== null && softskill !== null && teknis !== null && alurBisnis !== null ? calculateEqualWeightedAverage(k3lh, softskill, teknis, alurBisnis) : 0;
-      const finalAvg = avgRaw ?? computedAvg;
-      if (!submittedGradeSummary && finalAvg > 0) {
-        submittedGradeSummary = {
-          k3lh,
-          softskill,
-          teknis,
-          alurBisnis,
-          rataRata: finalAvg,
-          tahapDiinput: "Nilai_Dan_Sertifikat",
-          tanggal: normalizeToIsoDate(matchedNilai.Tgl_Terbit ?? matchedNilai.tanggalTerbit ?? "") || String(matchedNilai.Tgl_Terbit ?? matchedNilai.tanggalTerbit ?? "")
-        };
-      }
-    }
-  }
-  const completedStages = Array.from(completedSet).sort((a, b) => a - b);
-  const pendingVerificationStages = completedStages.filter(
-    (st) => !isStageFullyVerified(stageLogs[st]?.status)
-  );
-  const maxCompleted = completedStages.length > 0 ? completedStages[completedStages.length - 1] : 0;
-  const recommendedStage = pendingVerificationStages.length > 0 ? pendingVerificationStages[pendingVerificationStages.length - 1] : Math.min(maxCompleted + 1, 8);
-  return {
-    completedStages,
-    recommendedStage,
-    hasSubmittedGrades: Boolean(submittedGradeSummary && submittedGradeSummary.rataRata > 0),
-    submittedGradeSummary,
-    stageLogs
-  };
+  const prefixMatch = s.match(/^([1-8])\b/);
+  if (prefixMatch) return Number(prefixMatch[1]);
+  const tahapMatch = lower.match(/tahap\s*([1-8])\b/);
+  if (tahapMatch) return Number(tahapMatch[1]);
+  return 0;
+}
+function getStageValueByNumber(num) {
+  const found = MONITORING_STAGES.find((st) => st.num === num);
+  return found ? found.value : MONITORING_STAGES[0].value;
 }
 function extractIssuedStageNumber(raw) {
   if (typeof raw === "number" && Number.isInteger(raw) && raw >= 1 && raw <= 8) return raw;
@@ -5617,6 +6985,7 @@ function resolveMonitoringStagePolicy(control, jurusanRaw, jurusanCatalog) {
   );
   const requireSequential = typeof control?.requireSequential === "boolean" ? control.requireSequential : DEFAULT_MONITORING_STAGE_CONTROL.requireSequential;
   const requireIssuedLetter = typeof control?.requireIssuedLetter === "boolean" ? control.requireIssuedLetter : DEFAULT_MONITORING_STAGE_CONTROL.requireIssuedLetter ?? true;
+  const requireStudentSignature = typeof control?.requireStudentSignature === "boolean" ? control.requireStudentSignature : DEFAULT_MONITORING_STAGE_CONTROL.requireStudentSignature ?? false;
   const lockedReason = String(control?.lockedReason ?? "").trim();
   const rawGlobalGrade = Number(control?.gradeStage);
   const globalGradeStage = Number.isInteger(rawGlobalGrade) && rawGlobalGrade >= 2 && rawGlobalGrade <= 8 ? rawGlobalGrade : 5;
@@ -5678,6 +7047,7 @@ function resolveMonitoringStagePolicy(control, jurusanRaw, jurusanCatalog) {
     totalStages: enabledStages.length,
     requireSequential,
     requireIssuedLetter,
+    requireStudentSignature,
     lockedReason
   };
 }
@@ -5721,6 +7091,320 @@ function pickRecommendedStageForControl(completedStages, control, issuedStages, 
   return nextAfterMax ?? uncompleted[0];
 }
 
+// src/core/monitoring/studentSummaryBuilder.ts
+function buildStudentMonitoringSummary(student, monitoringRows, nilaiRows, lookupIndex) {
+  const norm = (v) => String(v ?? "").trim().toLowerCase();
+  const targetNisRaw = String(student.nis || "").trim();
+  const targetNisDigits = stripNisSymbols(targetNisRaw);
+  const targetPlt = String(student.idPenempatan || "").trim();
+  const targetNama = norm(student.nama);
+  const targetDudi = norm(student.dudi_name);
+  const targetDudiMatch = normalizeDudiMatchKey(student.dudi_name);
+  const isSameDudi = (rawRowDudi) => {
+    if (!targetDudi) return true;
+    const rowDudi = norm(rawRowDudi);
+    if (!rowDudi) return true;
+    if (rowDudi === targetDudi || rowDudi.includes(targetDudi) || targetDudi.includes(rowDudi)) {
+      return true;
+    }
+    const rowDudiMatch = normalizeDudiMatchKey(rawRowDudi);
+    return Boolean(
+      targetDudiMatch && rowDudiMatch && (rowDudiMatch === targetDudiMatch || rowDudiMatch.includes(targetDudiMatch) || targetDudiMatch.includes(rowDudiMatch))
+    );
+  };
+  let matchedMonitoring;
+  if (lookupIndex) {
+    const seen = /* @__PURE__ */ new Set();
+    const addCandidate = (rows) => {
+      if (!rows) return;
+      for (const r of rows) seen.add(r);
+    };
+    if (targetNisDigits) addCandidate(lookupIndex.monitoringByNisDigits.get(targetNisDigits));
+    if (targetNisRaw && targetNisRaw !== "-") addCandidate(lookupIndex.monitoringByNisRaw.get(targetNisRaw));
+    if (targetPlt) addCandidate(lookupIndex.monitoringByPlacement.get(targetPlt));
+    for (const row of lookupIndex.groupMonitoringRows) {
+      if (seen.has(row)) continue;
+      const rowDaftar = norm(row.Daftar_Siswa ?? row.daftarSiswa ?? "");
+      const rowDaftarDigits = stripNisSymbols(rowDaftar);
+      const rowNamaSiswa = norm(row.Nama_Siswa ?? row.namaSiswa ?? "");
+      const rowDudiRaw = row.DUDI_Tujuan ?? row.dudiTujuan ?? "";
+      if (targetNisDigits && rowDaftarDigits.includes(targetNisDigits) || targetNisRaw && targetNisRaw !== "-" && rowDaftar.includes(targetNisRaw.toLowerCase()) || targetNama && (rowNamaSiswa === targetNama || rowDaftar.includes(targetNama)) && isSameDudi(rowDudiRaw)) {
+        seen.add(row);
+      }
+    }
+    matchedMonitoring = Array.from(seen);
+  } else {
+    matchedMonitoring = (Array.isArray(monitoringRows) ? monitoringRows : []).filter((row) => {
+      const rowNisRaw = String(row.NIS ?? row.nis ?? "").trim();
+      const rowNisDigits = stripNisSymbols(rowNisRaw);
+      const rowPlt = String(row.ID_Penempatan ?? row.idPenempatan ?? "").trim();
+      const rowDaftar = norm(row.Daftar_Siswa ?? row.daftarSiswa ?? "");
+      const rowDaftarDigits = stripNisSymbols(rowDaftar);
+      const rowNamaSiswa = norm(row.Nama_Siswa ?? row.namaSiswa ?? "");
+      const rowDudiRaw = row.DUDI_Tujuan ?? row.dudiTujuan ?? "";
+      if (targetNisDigits && rowNisDigits === targetNisDigits) return true;
+      if (targetNisRaw && targetNisRaw !== "-" && rowNisRaw === targetNisRaw) return true;
+      if (targetPlt && rowPlt && rowPlt === targetPlt) return true;
+      if (targetNisDigits && rowDaftarDigits.includes(targetNisDigits)) return true;
+      if (targetNisRaw && targetNisRaw !== "-" && rowDaftar.includes(targetNisRaw.toLowerCase())) return true;
+      if (targetNama && (rowNamaSiswa === targetNama || rowDaftar.includes(targetNama)) && isSameDudi(rowDudiRaw)) {
+        return true;
+      }
+      return false;
+    });
+  }
+  const stageLogs = {};
+  const completedSet = /* @__PURE__ */ new Set();
+  let submittedGradeSummary = null;
+  for (const row of matchedMonitoring) {
+    const stageNum = extractStageNumber(row.Tahap ?? row.tahap);
+    const status = String(row.Status_Tahap ?? row.statusTahap ?? "Terlaksana").trim();
+    const monitoringId = String(row.ID_Monitoring ?? row.idMonitoring ?? row.id ?? "").trim() || void 0;
+    const isCompleted = stageNum >= 1 && stageNum <= 8 && !status.toLowerCase().includes("belum");
+    if (isCompleted) {
+      completedSet.add(stageNum);
+    }
+    if (stageNum >= 1 && stageNum <= 8) {
+      const att = parseAttendanceFromRow(row);
+      const f0701 = parseFormat0701FromRow(row);
+      const penarikanMeta = stageNum === 8 ? parsePenarikanFromRow(row) : void 0;
+      stageLogs[stageNum] = {
+        monitoringId,
+        stageNum,
+        tahap: String(row.Tahap ?? row.tahap ?? getStageValueByNumber(stageNum)),
+        sakit: att.sakit,
+        izin: att.izin,
+        alpha: att.alpha,
+        bukuLaporan: f0701.bukuLaporan,
+        aktivitasDp: f0701.aktivitasDp,
+        aktivitasMt: f0701.aktivitasMt,
+        aktivitasKrt: f0701.aktivitasKrt,
+        kompetensiList: f0701.kompetensiList,
+        kondisiBengkel: f0701.kondisiBengkel,
+        ttdSiswa: f0701.ttdSiswa,
+        catatan: stripStructuredTagsFromNote(row.Catatan_Kunjungan ?? row.catatanKunjungan ?? ""),
+        ...penarikanMeta ? { penarikanMeta } : {},
+        tanggal: normalizeToIsoDate(row.Tanggal_Kunjungan ?? row.tanggalKunjungan ?? "") || String(row.Tanggal_Kunjungan ?? row.tanggalKunjungan ?? ""),
+        status,
+        verifikasiKakomli: String(
+          row.Verifikasi_Kakomli ?? row.verifikasiKakomli ?? ""
+        ).trim(),
+        verifikasiHubin: String(row.Verifikasi_Hubin ?? row.verifikasiHubin ?? "").trim()
+      };
+    }
+    const parsedGrade = parseGradesFromMonitoringRow(row);
+    if (parsedGrade && parsedGrade.rataRata > 0) {
+      submittedGradeSummary = parsedGrade;
+    }
+  }
+  const nilaiCandidates = lookupIndex ? (() => {
+    const set = /* @__PURE__ */ new Set();
+    if (targetNisDigits) lookupIndex.nilaiByNisDigits.get(targetNisDigits)?.forEach((x) => set.add(x));
+    if (targetNisRaw && targetNisRaw !== "-") lookupIndex.nilaiByNisRaw.get(targetNisRaw)?.forEach((x) => set.add(x));
+    if (targetPlt) lookupIndex.nilaiByPlacement.get(targetPlt)?.forEach((x) => set.add(x));
+    if (set.size > 0) return Array.from(set);
+    return lookupIndex.allNilaiRows;
+  })() : Array.isArray(nilaiRows) ? nilaiRows : [];
+  if (nilaiCandidates.length > 0) {
+    const matchedNilai = nilaiCandidates.find((n) => {
+      const rowNisRaw = String(n.NIS ?? n.nis ?? "").trim();
+      const rowNisDigits = stripNisSymbols(rowNisRaw);
+      const rowPlt = String(n.ID_Penempatan ?? n.idPenempatan ?? "").trim();
+      const rowNama = norm(n.Nama_Siswa ?? n.namaSiswa ?? "");
+      const k3 = Number(n.Nilai_K3LH ?? n.nilaiK3lh ?? 0) || 0;
+      const ss = Number(n.Nilai_Softskills ?? n.Nilai_Softskill ?? n.nilaiSoftskills ?? n.nilaiSoftskill ?? 0) || 0;
+      const tk = Number(n.Nilai_Hardskills ?? n.Nilai_Kompetensi_Teknis ?? n.nilaiHardskills ?? n.nilaiKompetensiTeknis ?? 0) || 0;
+      const ab = Number(n.Nilai_Alur_Bisnis_Dunia_Kerja ?? n.Nilai_Alur_Bisnis ?? n.nilaiAlurBisnisDuniaKerja ?? n.nilaiAlurBisnis ?? 0) || 0;
+      const rawAvg = Number(
+        n.Nilai_rata_rata ?? n.Nilai_Rata_Rata ?? n.nilaiRataRata ?? n.Nilai_DUDI ?? n.nilaiDudi ?? n.Nilai_Akhir ?? n.nilaiAkhir ?? 0
+      );
+      if (rawAvg <= 0 && (k3 <= 0 || ss <= 0 || tk <= 0 || ab <= 0)) return false;
+      if (targetNisDigits && rowNisDigits === targetNisDigits) return true;
+      if (targetNisRaw && targetNisRaw !== "-" && rowNisRaw === targetNisRaw) return true;
+      if (targetPlt && rowPlt === targetPlt) return true;
+      return Boolean(targetNama && rowNama === targetNama);
+    });
+    if (matchedNilai) {
+      const k3lh = toSafeScore(matchedNilai.Nilai_K3LH ?? matchedNilai.nilaiK3lh);
+      const softskill = toSafeScore(
+        matchedNilai.Nilai_Softskills ?? matchedNilai.Nilai_Softskill ?? matchedNilai.nilaiSoftskills ?? matchedNilai.nilaiSoftskill
+      );
+      const teknis = toSafeScore(
+        matchedNilai.Nilai_Hardskills ?? matchedNilai.Nilai_Kompetensi_Teknis ?? matchedNilai.nilaiHardskills ?? matchedNilai.nilaiKompetensiTeknis
+      );
+      const alurBisnis = toSafeScore(
+        matchedNilai.Nilai_Alur_Bisnis_Dunia_Kerja ?? matchedNilai.Nilai_Alur_Bisnis ?? matchedNilai.nilaiAlurBisnisDuniaKerja ?? matchedNilai.nilaiAlurBisnis
+      );
+      const avgRaw = toSafeScore(
+        matchedNilai.Nilai_rata_rata ?? matchedNilai.Nilai_Rata_Rata ?? matchedNilai.nilaiRataRata ?? matchedNilai.Nilai_DUDI ?? matchedNilai.nilaiDudi ?? matchedNilai.Nilai_Akhir ?? matchedNilai.nilaiAkhir
+      );
+      const computedAvg = k3lh !== null && softskill !== null && teknis !== null && alurBisnis !== null ? calculateEqualWeightedAverage(k3lh, softskill, teknis, alurBisnis) : 0;
+      const finalAvg = avgRaw ?? computedAvg;
+      if (!submittedGradeSummary && finalAvg > 0) {
+        submittedGradeSummary = {
+          k3lh,
+          softskill,
+          teknis,
+          alurBisnis,
+          rataRata: finalAvg,
+          tahapDiinput: "Nilai_Dan_Sertifikat",
+          tanggal: normalizeToIsoDate(matchedNilai.Tgl_Terbit ?? matchedNilai.tanggalTerbit ?? "") || String(matchedNilai.Tgl_Terbit ?? matchedNilai.tanggalTerbit ?? "")
+        };
+      }
+    }
+  }
+  const completedStages = Array.from(completedSet).sort((a, b) => a - b);
+  const pendingVerificationStages = completedStages.filter(
+    (st) => !isStageFullyVerified(stageLogs[st]?.status)
+  );
+  const maxCompleted = completedStages.length > 0 ? completedStages[completedStages.length - 1] : 0;
+  const recommendedStage = pendingVerificationStages.length > 0 ? pendingVerificationStages[pendingVerificationStages.length - 1] : Math.min(maxCompleted + 1, 8);
+  return {
+    completedStages,
+    recommendedStage,
+    hasSubmittedGrades: Boolean(submittedGradeSummary && submittedGradeSummary.rataRata > 0),
+    submittedGradeSummary,
+    stageLogs
+  };
+}
+
+// src/core/portal/portalRaportVerification.ts
+function normalizeMetodeTtdDudiValue(raw) {
+  const norm = normalizeStr(raw);
+  if (norm.includes("qr")) return "QR Code Digital";
+  return "Stempel Basah";
+}
+function buildDigitalRaportVerificationData(params) {
+  const searchNisDigits = stripNisSymbols(params.nis);
+  const searchNisRaw = String(params.nis || "").trim();
+  const searchId = String(params.id || "").trim();
+  if (!searchNisDigits && !searchNisRaw && !searchId) {
+    return null;
+  }
+  const matchedPlt = (params.plottingRows || []).find((row) => {
+    const rowId = pickField(row, "ID_Penempatan", "idPenempatan", "id");
+    if (searchId && rowId && rowId.toLowerCase() === searchId.toLowerCase()) {
+      return true;
+    }
+    const rowNis = pickField(row, "NIS", "nis");
+    const rowNisDigits = stripNisSymbols(rowNis);
+    if (searchNisDigits && rowNisDigits && rowNisDigits === searchNisDigits) {
+      return true;
+    }
+    return Boolean(searchNisRaw && rowNis && rowNis.toLowerCase() === searchNisRaw.toLowerCase());
+  });
+  const resolvedNis = stripNisSymbols(pickField(matchedPlt || {}, "NIS", "nis")) || searchNisDigits || searchNisRaw;
+  const resolvedIdPenempatan = pickField(matchedPlt || {}, "ID_Penempatan", "idPenempatan", "id") || searchId;
+  const matchedSiswa = (params.siswaRows || []).find((s) => {
+    const sNis = pickField(s, "NIS", "nis");
+    const sDigits = stripNisSymbols(sNis);
+    return resolvedNis && sDigits && sDigits === stripNisSymbols(resolvedNis) || searchNisRaw && sNis.toLowerCase() === searchNisRaw.toLowerCase();
+  });
+  if (!matchedPlt && !matchedSiswa) {
+    return null;
+  }
+  const dudiId = pickField(matchedPlt || {}, "ID_DUDI", "idDudi");
+  const dudiNameRaw = pickField(matchedPlt || {}, "Nama_DUDI", "namaDudi");
+  const dudiNameNorm = normalizeStr(dudiNameRaw);
+  const matchedDudi = (params.dudiRows || []).find((d) => {
+    const id = pickField(d, "ID", "id");
+    const nama = normalizeStr(pickField(d, "Nama_DUDI", "namaDudi"));
+    return dudiId && id === dudiId || dudiNameNorm && nama === dudiNameNorm;
+  });
+  const matchedPengajuan = (params.pengajuanRows || []).find((req) => {
+    const rNisDigits = stripNisSymbols(pickField(req, "NIS", "nis"));
+    if (resolvedNis && rNisDigits !== stripNisSymbols(resolvedNis)) return false;
+    const rStat = normalizeStr(pickField(req, "Status_Hubin", "statusHubin"));
+    return rStat !== "batal" && rStat !== "ditolak";
+  });
+  const rawJurusanCodeOrName = pickField(matchedSiswa || {}, "ID_Jurusan", "jurusan", "Jurusan") || pickField(matchedPlt || {}, "Jurusan", "jurusan") || pickField(matchedPengajuan || {}, "Jurusan", "jurusan");
+  const matchedJurusanRow = (params.jurusanRows || []).find((j) => {
+    const jId = pickField(j, "ID", "id");
+    const jKode = normalizeStr(pickField(j, "Kode_Jurusan", "kode", "Kode"));
+    const jNama = normalizeStr(pickField(j, "Nama_Jurusan", "nama", "Nama"));
+    const targetNorm = normalizeStr(rawJurusanCodeOrName);
+    return rawJurusanCodeOrName && jId === rawJurusanCodeOrName || targetNorm && (jKode === targetNorm || jNama === targetNorm);
+  });
+  const resolvedJurusanDisplay = pickField(matchedJurusanRow || {}, "Nama_Jurusan", "nama", "Nama") || resolveJurusanDisplayName(rawJurusanCodeOrName) || rawJurusanCodeOrName || "-";
+  let nilaiK3lh = toSafeScore(
+    matchedPlt?.nilaiK3lh ?? matchedPlt?.Nilai_K3LH ?? matchedPlt?.nilai_k3lh
+  ) ?? 0;
+  let nilaiSoftskill = toSafeScore(
+    matchedPlt?.nilaiSoftskill ?? matchedPlt?.Nilai_Softskills ?? matchedPlt?.Nilai_Softskill ?? matchedPlt?.nilai_softskill
+  ) ?? 0;
+  let nilaiKompetensiTeknis = toSafeScore(
+    matchedPlt?.nilaiKompetensiTeknis ?? matchedPlt?.Nilai_Hardskills ?? matchedPlt?.Nilai_Kompetensi_Teknis ?? matchedPlt?.nilai_kompetensi_teknis
+  ) ?? 0;
+  let nilaiAlurBisnis = toSafeScore(
+    matchedPlt?.nilaiAlurBisnis ?? matchedPlt?.Nilai_Alur_Bisnis_Dunia_Kerja ?? matchedPlt?.Nilai_Alur_Bisnis ?? matchedPlt?.nilai_alur_bisnis
+  ) ?? 0;
+  const studentMonitoringRows = (params.monitoringRows || []).filter((m) => {
+    const mNis = stripNisSymbols(pickField(m, "NIS", "nis"));
+    const mPlt = pickField(m, "ID_Penempatan", "idPenempatan");
+    return resolvedNis && mNis && mNis === stripNisSymbols(resolvedNis) || resolvedIdPenempatan && mPlt && mPlt.toLowerCase() === resolvedIdPenempatan.toLowerCase();
+  });
+  if (nilaiK3lh <= 0 || nilaiSoftskill <= 0 || nilaiKompetensiTeknis <= 0 || nilaiAlurBisnis <= 0) {
+    for (let i = studentMonitoringRows.length - 1; i >= 0; i--) {
+      const parsed = parseGradesFromMonitoringRow(studentMonitoringRows[i]);
+      if (parsed) {
+        if (nilaiK3lh <= 0) nilaiK3lh = parsed.k3lh ?? 0;
+        if (nilaiSoftskill <= 0) nilaiSoftskill = parsed.softskill ?? 0;
+        if (nilaiKompetensiTeknis <= 0) nilaiKompetensiTeknis = parsed.teknis ?? 0;
+        if (nilaiAlurBisnis <= 0) nilaiAlurBisnis = parsed.alurBisnis ?? 0;
+        break;
+      }
+    }
+  }
+  const rawAvg = Number(
+    matchedPlt?.nilaiRataRata ?? matchedPlt?.Nilai_rata_rata ?? matchedPlt?.Nilai_Rata_Rata ?? matchedPlt?.nilaiDudi ?? matchedPlt?.Nilai_DUDI ?? matchedPlt?.nilaiAkhir ?? 0
+  );
+  const rataRata = rawAvg > 0 ? Math.round(rawAvg * 100) / 100 : calculateEqualWeightedAverage(
+    nilaiK3lh,
+    nilaiSoftskill,
+    nilaiKompetensiTeknis,
+    nilaiAlurBisnis
+  );
+  const predikat = pickField(matchedPlt || {}, "Predikat", "predikat") || getPredikatFromScore(rataRata);
+  const attendance = accumulateMonitoringAttendance(
+    resolvedNis,
+    resolvedIdPenempatan,
+    params.monitoringRows || []
+  );
+  const kepalaRow = (params.guruRows || []).find(
+    (g) => normalizeStr(pickField(g, "Peran_Utama", "peranUtama", "Peran", "peran")).includes("kepala")
+  );
+  return {
+    idPenempatan: resolvedIdPenempatan,
+    nis: resolvedNis || "-",
+    nisn: pickField(matchedSiswa || {}, "NISN", "nisn") || pickField(matchedPlt || {}, "NISN", "nisn") || "-",
+    namaSiswa: pickField(matchedSiswa || {}, "Nama_Lengkap", "namaLengkap", "nama") || pickField(matchedPlt || {}, "Nama_Siswa", "namaSiswa") || "Peserta Didik",
+    kelas: pickField(matchedSiswa || {}, "Kelas", "kelas") || pickField(matchedPlt || {}, "Kelas", "kelas") || "-",
+    jurusan: resolvedJurusanDisplay,
+    namaDudi: pickField(matchedDudi || {}, "Nama_DUDI", "namaDudi") || dudiNameRaw || pickField(matchedPengajuan || {}, "DUDI_Tujuan", "dudiTujuan") || "-",
+    alamatDudi: pickField(matchedDudi || {}, "Alamat", "alamat") || pickField(matchedPengajuan || {}, "Alamat_DUDI", "alamatDudi") || "-",
+    namaPemimpin: pickField(matchedDudi || {}, "Nama_Pemimpin", "namaPemimpin") || "",
+    namaInstruktur: pickField(matchedDudi || {}, "Nama_PIC", "namaPic") || pickField(matchedPlt || {}, "Nama_PIC", "namaPic") || pickField(matchedDudi || {}, "Nama_Pemimpin", "namaPemimpin") || "-",
+    metodeTtdDudi: normalizeMetodeTtdDudiValue(
+      pickField(matchedDudi || {}, "Metode_TTD_DUDI", "metodeTtdDudi")
+    ),
+    guruPembimbing: pickField(matchedPlt || {}, "Guru_Pendamping", "guruPendamping") || pickField(matchedDudi || {}, "Guru_Pendamping", "guruPendamping") || "-",
+    tanggalMulai: pickField(matchedPlt || {}, "Tanggal_Berangkat", "tanggalBerangkat") || pickField(matchedPengajuan || {}, "Tgl_Berangkat", "tanggalBerangkat") || "-",
+    tanggalSelesai: pickField(matchedPlt || {}, "Tanggal_Rencana_Tarik", "tanggalRencanaTarik") || pickField(matchedPengajuan || {}, "Tgl_Selesai_Rencana", "tanggalSelesaiRencana") || "-",
+    nilaiSoftskill,
+    nilaiK3lh,
+    nilaiKompetensiTeknis,
+    nilaiAlurBisnis,
+    rataRata,
+    predikat,
+    attendance,
+    noSeriBlangko: pickField(matchedPlt || {}, "No_Seri_Blangko", "noSeriBlangko") || "",
+    tanggalTerbit: pickField(matchedPlt || {}, "Tgl_Terbit", "tanggalTerbit") || "",
+    activeYear: params.activeYear || "2026/2027",
+    kepalaSekolah: kepalaRow ? pickField(kepalaRow, "Nama_Lengkap", "Nama_Guru", "namaGuru", "nama") : "",
+    raportCriteria: normalizeRaportCriteria(params.raportCriteria)
+  };
+}
+
 // src/core/portal/portalTransformers.ts
 function mapPublicDudiRows(rows) {
   return rows.filter((d) => pickField(d, "Nama_DUDI", "namaDudi", "nama_dudi", "nama") !== "").map((d, idx) => {
@@ -5747,6 +7431,7 @@ function mapPublicDudiRows(rows) {
       guru_pendamping: pickField(d, "Guru_Pendamping", "guruPendamping"),
       hari_kerja: pickField(d, "Hari_Kerja", "hariKerja", "hari_kerja"),
       jam_kerja: pickField(d, "Jam_Kerja", "jamKerja", "jam_kerja"),
+      metode_ttd_dudi: pickField(d, "Metode_TTD_DUDI", "metodeTtdDudi") || "Stempel Basah",
       pimpinan: namaPemimpin || namaPic,
       telepon: noTelpDudi
     };
@@ -5768,6 +7453,7 @@ function mapPublicStudentRecord(student) {
     id: pickField(student, "ID", "id", "NIS", "nis"),
     nama: pickField(student, "Nama_Lengkap", "nama", "namaLengkap"),
     nis: canonicalNis,
+    nisn: pickField(student, "NISN", "nisn"),
     nik: pickField(student, "NIK", "nik"),
     kelas: pickField(student, "Kelas", "kelas"),
     jurusan: pickField(student, "ID_Jurusan", "jurusan", "Jurusan", "idJurusan"),
@@ -5882,6 +7568,7 @@ function aggregatePetugasDudiGroups(params) {
         kontak: resolvedKontak,
         hariKerja: resolvedHari,
         jamKerja: resolvedJam,
+        metodeTtdDudi: pickField(master || {}, "Metode_TTD_DUDI", "metodeTtdDudi") || "Stempel Basah",
         linkMaps: resolvedMaps,
         kuota: Number(master?.Kuota_Maksimal ?? master?.kuotaMaksimal ?? 0)
       },
@@ -6022,7 +7709,9 @@ function buildDudiStudentsWithSummary(params) {
         nama: nama || "Siswa Prakerin",
         kelas: pickField(masterSiswa || {}, "Kelas", "kelas") || "-",
         jurusan: pickField(masterSiswa || {}, "ID_Jurusan", "jurusan", "Jurusan") || "-",
-        dudi_name: dudiNama || pickField(p, "Nama_DUDI", "namaDudi")
+        dudi_name: dudiNama || pickField(p, "Nama_DUDI", "namaDudi"),
+        statusPenempatan: pickField(p, "Status_Penempatan", "statusPenempatan") || "",
+        statusPKL: pickField(masterSiswa || {}, "Status_PKL", "statusPKL") || ""
       });
     }
   }
@@ -6046,7 +7735,9 @@ function buildDudiStudentsWithSummary(params) {
         nama: nama || "Siswa Prakerin",
         kelas: pickField(masterSiswa || {}, "Kelas", "kelas") || pickField(reqRow, "Kelas", "kelas") || "-",
         jurusan: pickField(masterSiswa || {}, "ID_Jurusan", "jurusan") || pickField(reqRow, "Jurusan", "jurusan") || "-",
-        dudi_name: dudiNama || pickField(reqRow, "DUDI_Tujuan", "dudiTujuan")
+        dudi_name: dudiNama || pickField(reqRow, "DUDI_Tujuan", "dudiTujuan"),
+        statusPenempatan: "",
+        statusPKL: pickField(masterSiswa || {}, "Status_PKL", "statusPKL") || ""
       });
     }
   }
@@ -6124,6 +7815,64 @@ function registerPublicStudentRoutes(app2) {
         return res.status(304).end();
       }
       res.json({ success: true, total: mapped.length, etag, data: mapped });
+    } catch (err) {
+      handlePortalError(res, err);
+    }
+  });
+  app2.get("/api/public/verify-raport", async (req, res) => {
+    try {
+      const nis = String(req.query.nis || "").trim();
+      const id = String(req.query.id || "").trim();
+      if (!nis && !id) {
+        return res.status(400).json({
+          success: false,
+          found: false,
+          message: "Parameter NIS atau ID Penempatan wajib disertakan."
+        });
+      }
+      const [wsConfig, batchRes] = await Promise.all([
+        getFirestoreWorkspaceConfig(false),
+        fetchBatchSheetsViaGas(
+          [
+            "data_plotting",
+            "Master_Siswa_XI",
+            "Master_DUDI",
+            "Monitoring_5_Tahap",
+            "Master_Jurusan",
+            "Master_Guru_Pendamping",
+            "Data_Pengajuan_PKL"
+          ],
+          /* @__PURE__ */ new Set(["data_plotting", "Monitoring_5_Tahap"]),
+          true
+        )
+      ]);
+      const sheets = batchRes.sheets || {};
+      const record = buildDigitalRaportVerificationData({
+        nis,
+        id,
+        plottingRows: sheets.data_plotting || [],
+        siswaRows: sheets.Master_Siswa_XI || [],
+        dudiRows: sheets.Master_DUDI || [],
+        monitoringRows: sheets.Monitoring_5_Tahap || [],
+        jurusanRows: sheets.Master_Jurusan || [],
+        guruRows: sheets.Master_Guru_Pendamping || [],
+        pengajuanRows: sheets.Data_Pengajuan_PKL || [],
+        activeYear: wsConfig.activeYear,
+        raportCriteria: wsConfig.raportCriteria
+      });
+      if (!record) {
+        return res.json({
+          success: true,
+          found: false,
+          message: "Data Raport / Sertifikat PKL tidak ditemukan di Cloud Server."
+        });
+      }
+      setPublicSwrCacheHeaders(res, true, 0, 0);
+      return res.json({
+        success: true,
+        found: true,
+        data: record
+      });
     } catch (err) {
       handlePortalError(res, err);
     }
@@ -6391,8 +8140,1485 @@ function registerPublicStudentRoutes(app2) {
   });
 }
 
-// server/routes/public/publicTeacherMonitoringRoutes.ts
+// server/routes/public/teacherQueryRoutes.ts
 import crypto4 from "node:crypto";
+function constantTimeMatch(a, b) {
+  const hashA = crypto4.createHash("sha256").update(a, "utf8").digest();
+  const hashB = crypto4.createHash("sha256").update(b, "utf8").digest();
+  return crypto4.timingSafeEqual(hashA, hashB);
+}
+function registerTeacherQueryRoutes(app2) {
+  app2.get("/api/public/petugas-list", async (req, res) => {
+    try {
+      const fresh = String(req.query.fresh || "") === "1";
+      const { rows, config } = await fetchLiveSheetViaGas("Master_Guru_Pendamping", fresh);
+      const mapped = mapPublicPetugasRows(rows);
+      if (!isServerlessRuntime) {
+        void fetchBatchSheetsViaGas(
+          ["data_plotting", "Master_DUDI"],
+          /* @__PURE__ */ new Set(["data_plotting", "Master_DUDI"])
+        ).catch(() => {
+        });
+      }
+      const etag = computeWeakEtag({
+        s: config.spreadsheetId,
+        y: config.activeYear,
+        k: "public_petugas",
+        mapped
+      });
+      res.setHeader("ETag", etag);
+      setPublicSwrCacheHeaders(res, fresh, 15, 60);
+      if (!fresh && isEtagMatched(req, etag)) {
+        return res.status(304).end();
+      }
+      res.json({ success: true, total: mapped.length, etag, data: mapped });
+    } catch (err) {
+      handlePortalError(res, err);
+    }
+  });
+  app2.get("/api/public/monitoring-stage-config", async (req, res) => {
+    try {
+      const fresh = String(req.query.fresh || "") === "1";
+      const config = await getFirestoreWorkspaceConfig(fresh);
+      res.setHeader("Cache-Control", "no-store");
+      res.json({
+        success: true,
+        data: normalizeServerMonitoringStageControl(config.monitoringStageControl)
+      });
+    } catch (err) {
+      handlePortalError(res, err);
+    }
+  });
+  app2.post("/api/public/verify-petugas-pin", async (req, res) => {
+    try {
+      const { petugas_id, nama_petugas, pin } = req.body || {};
+      const enteredPin = String(pin || "").trim();
+      if (!enteredPin) {
+        return res.status(400).json({ success: false, message: "Password Petugas wajib diisi." });
+      }
+      const officerKey = String(petugas_id || nama_petugas || "unknown").trim().toLowerCase();
+      const rateKey = `${extractClientIp(req)}::${officerKey}`;
+      const limitCheck = checkSlidingRateLimit("petugas_pin", rateKey, 12, 10 * 60 * 1e3);
+      if (!limitCheck.allowed) {
+        return res.status(429).json({
+          success: false,
+          code: "RATE_LIMITED",
+          message: `Terlalu banyak percobaan password petugas. Coba lagi dalam ${limitCheck.retryAfterSec} detik.`
+        });
+      }
+      const { rows } = await fetchLiveSheetViaGas("Master_Guru_Pendamping");
+      const teacher = rows.find((g) => {
+        const id = pickField(g, "ID", "ID_Guru", "idGuru", "id");
+        const nama = pickField(g, "Nama_Lengkap", "Nama_Guru", "namaGuru", "nama", "Nama");
+        return petugas_id && id === String(petugas_id).trim() || nama_petugas && normalizeStr(nama) === normalizeStr(nama_petugas);
+      });
+      if (!teacher) {
+        return res.status(404).json({
+          success: false,
+          code: "PETUGAS_NOT_FOUND",
+          message: "Data petugas tidak ditemukan di Database Cloud Server."
+        });
+      }
+      const explicitPin = pickField(teacher, "PIN", "pin", "Pin", "Password", "password");
+      const nipDigits = pickField(teacher, "NIP", "nip").replace(/\D/g, "");
+      const waDigits = pickField(
+        teacher,
+        "Kontak_WA",
+        "kontakWA",
+        "kontakWa",
+        "No_WA",
+        "noWa",
+        "No_HP"
+      ).replace(/\D/g, "");
+      const validPins = [];
+      if (explicitPin) validPins.push(explicitPin);
+      if (nipDigits.length >= 4) validPins.push(nipDigits.slice(-4));
+      if (waDigits.length >= 4) validPins.push(waDigits.slice(-4));
+      if (validPins.length === 0) {
+        return res.status(400).json({
+          success: false,
+          message: "Petugas belum memiliki password atau No. WhatsApp terdaftar di Cloud Server untuk verifikasi."
+        });
+      }
+      const pinMatched = validPins.some((candidate) => constantTimeMatch(candidate, enteredPin));
+      if (!pinMatched) {
+        return res.status(401).json({
+          success: false,
+          message: "Password Petugas tidak cocok. Gunakan password atau 4 digit terakhir NIP / No. WhatsApp terdaftar."
+        });
+      }
+      resetSlidingRateLimit("petugas_pin", rateKey);
+      const resolvedName = pickField(teacher, "Nama_Lengkap", "Nama_Guru", "namaGuru", "nama", "Nama");
+      return res.json({
+        success: true,
+        message: `Identitas ${resolvedName} terverifikasi.`,
+        sessionToken: `pin_auth_${Date.now()}_${crypto4.randomBytes(8).toString("hex")}`,
+        verifiedPetugas: {
+          id: pickField(teacher, "ID", "ID_Guru", "idGuru", "id") || petugas_id,
+          nama: resolvedName,
+          nip: pickField(teacher, "NIP", "nip") || "-",
+          verifiedAt: (/* @__PURE__ */ new Date()).toISOString()
+        }
+      });
+    } catch (err) {
+      handlePortalError(res, err);
+    }
+  });
+  app2.get("/api/public/petugas-dudi", async (req, res) => {
+    try {
+      const petugasNama = String(req.query.petugasNama || "").trim();
+      const petugasId = String(req.query.petugasId || "").trim();
+      if (!petugasNama && !petugasId) {
+        return res.status(400).json({ success: false, message: "Parameter petugasNama atau petugasId wajib diisi." });
+      }
+      const { sheets } = await fetchBatchSheetsViaGas(
+        ["data_plotting", "Master_DUDI", "Data_Pengajuan_PKL"],
+        /* @__PURE__ */ new Set(["data_plotting", "Data_Pengajuan_PKL"])
+      );
+      const result = aggregatePetugasDudiGroups({
+        petugasNama,
+        petugasId,
+        plottingRows: sheets["data_plotting"] || [],
+        dudiRows: sheets["Master_DUDI"] || [],
+        pengajuanRows: sheets["Data_Pengajuan_PKL"] || []
+      });
+      const etag = computeWeakEtag({ k: "petugas_dudi", petugasNama, petugasId, result });
+      res.setHeader("ETag", etag);
+      setPublicSwrCacheHeaders(res, String(req.query.fresh || "") === "1", 15, 60);
+      if (isEtagMatched(req, etag)) {
+        return res.status(304).end();
+      }
+      res.json({ success: true, total: result.length, etag, data: result });
+    } catch (err) {
+      handlePortalError(res, err);
+    }
+  });
+  app2.get("/api/public/dudi-students", async (req, res) => {
+    try {
+      const dudiNama = String(req.query.dudiNama || "").trim();
+      const dudiId = String(req.query.dudiId || "").trim();
+      const petugasNama = String(req.query.petugasNama || "").trim();
+      const petugasId = String(req.query.petugasId || "").trim();
+      if (!dudiNama && !dudiId) {
+        return res.status(400).json({ success: false, message: "Parameter dudiNama atau dudiId wajib diisi." });
+      }
+      const { sheets } = await fetchBatchSheetsViaGas(
+        [
+          "Master_DUDI",
+          "Master_Jurusan",
+          "data_plotting",
+          "Data_Pengajuan_PKL",
+          "Master_Siswa_XI",
+          "Monitoring_5_Tahap",
+          "Log_Penerbitan_Surat"
+        ],
+        /* @__PURE__ */ new Set([
+          "data_plotting",
+          "Data_Pengajuan_PKL",
+          "Master_Siswa_XI",
+          "Monitoring_5_Tahap",
+          "Log_Penerbitan_Surat"
+        ])
+      );
+      let siswaRows = sheets["Master_Siswa_XI"] || [];
+      if (siswaRows.length === 0) {
+        const fallbackSiswa = await fetchMasterSiswaRows().catch(() => ({ rows: [] }));
+        siswaRows = fallbackSiswa.rows;
+      }
+      const wsConfig = await getFirestoreWorkspaceConfig(String(req.query.fresh || "") === "1");
+      const stageControl = normalizeServerMonitoringStageControl(wsConfig.monitoringStageControl);
+      const { issuedStages, issuedStageDetails } = resolveIssuedStagesForDudi(
+        sheets["Log_Penerbitan_Surat"] || [],
+        dudiId,
+        dudiNama
+      );
+      const plottingRows = sheets["data_plotting"] || [];
+      const result = buildDudiStudentsWithSummary({
+        dudiNama,
+        dudiId,
+        petugasNama,
+        petugasId,
+        dudiRows: sheets["Master_DUDI"] || [],
+        plottingRows,
+        pengajuanRows: sheets["Data_Pengajuan_PKL"] || [],
+        siswaRows,
+        monitoringRows: sheets["Monitoring_5_Tahap"] || [],
+        nilaiRows: plottingRows,
+        jurusanRows: sheets["Master_Jurusan"] || [],
+        stageControl,
+        issuedStages
+      });
+      const etag = computeWeakEtag({
+        k: "dudi_students",
+        dudiNama,
+        dudiId,
+        petugasNama,
+        stageControl,
+        issuedStages,
+        result
+      });
+      res.setHeader("ETag", etag);
+      setPublicSwrCacheHeaders(res, String(req.query.fresh || "") === "1", 10, 45);
+      if (String(req.query.fresh || "") !== "1" && isEtagMatched(req, etag)) {
+        return res.status(304).end();
+      }
+      res.json({
+        success: true,
+        total: result.length,
+        stageControl,
+        issuedStages,
+        issuedStageDetails,
+        etag,
+        data: result
+      });
+    } catch (err) {
+      handlePortalError(res, err);
+    }
+  });
+}
+
+// src/core/monitoring/monitoringSubmissionWorkflow.ts
+var MonitoringWorkflowError = class extends Error {
+  constructor(statusCode, message, code) {
+    super(message);
+    this.name = "MonitoringWorkflowError";
+    this.statusCode = statusCode;
+    this.code = code;
+  }
+};
+function buildJurusanCatalog(rows) {
+  return (Array.isArray(rows) ? rows : []).map((j) => ({
+    id: pickField(j, "ID", "id"),
+    kode: pickField(j, "Kode_Jurusan", "Kode", "kode", "kodeJurusan"),
+    nama: pickField(j, "Nama_Jurusan", "Nama", "nama", "namaJurusan"),
+    namaKakomli: "",
+    kontakWA: "",
+    kuotaSiswa: 0,
+    totalTerdaftar: 0
+  }));
+}
+async function resolveDudiIdFallback(adapter, currentId, namaDudi) {
+  if (currentId || !namaDudi) return currentId;
+  const dudiRows = await adapter.fetchLiveSheet("Master_DUDI", false).catch(() => []);
+  const targetDudiNorm = normalizeStr(namaDudi);
+  const matchedDudi = dudiRows.find(
+    (d) => normalizeStr(pickField(d, "Nama_DUDI", "namaDudi")) === targetDudiNorm
+  );
+  return matchedDudi ? pickField(matchedDudi, "ID", "id") || currentId : currentId;
+}
+function findMatchingMonitoringRow(monRows, stageNum, cleanNis, idPenempatan, existingMonId) {
+  return monRows.find((r) => {
+    const rMonId = pickField(r, "ID_Monitoring", "idMonitoring", "id");
+    if (existingMonId && rMonId === existingMonId) return true;
+    const rStage = extractStageNumber(pickField(r, "Tahap", "tahap"));
+    if (rStage !== stageNum) return false;
+    const rNisRaw = pickField(r, "NIS", "nis");
+    const rNisDigits = stripNisSymbols(rNisRaw) || rNisRaw;
+    const rPlt = pickField(r, "ID_Penempatan", "idPenempatan");
+    return Boolean(
+      cleanNis && rNisDigits === cleanNis || idPenempatan && rPlt === idPenempatan
+    );
+  });
+}
+function generateMonitoringId() {
+  return `MON-${Date.now()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
+}
+function buildDudiContactSummary(input) {
+  if (!input.pemimpin && !input.pic && !input.telp && !input.hariKerja && !input.jamKerja) {
+    return void 0;
+  }
+  return {
+    namaPemimpin: input.pemimpin,
+    pic: input.pic,
+    kontak: input.telp,
+    ...input.hariKerja ? { hariKerja: input.hariKerja } : {},
+    ...input.jamKerja ? { jamKerja: input.jamKerja } : {}
+  };
+}
+async function executeSubmitMonitoringWorkflow(payload, adapter) {
+  if (!payload?.nis || !payload?.nama_siswa || !payload?.tahap_monitoring) {
+    throw new MonitoringWorkflowError(400, "NIS, Nama Siswa, dan Tahap Monitoring wajib diisi.");
+  }
+  const cleanNis = stripNisSymbols(payload.nis) || String(payload.nis).trim();
+  const inputIdPenempatan = String(payload.id_penempatan || "").trim();
+  let existingMonId = String(payload.existing_monitoring_id || "").trim();
+  const tglVal = normalizeToIsoDate(payload.tanggal) || getTodayWibIsoDate();
+  const bukuLaporan = String(payload.buku_laporan || "").trim().toUpperCase();
+  const aktivitasDp = String(payload.aktivitas_dp || "").trim();
+  const aktivitasMt = String(payload.aktivitas_mt || "").trim();
+  const aktivitasKrt = String(payload.aktivitas_krt || "").trim();
+  const kompetensiArr = parseKompetensiList(payload.kompetensi_siswa);
+  const kompetensiSerialized = serializeKompetensiList(kompetensiArr);
+  const kondisiCheck = parseKondisiBengkel(payload.kondisi_bengkel);
+  const kondisiSerialized = serializeKondisiBengkel(kondisiCheck);
+  const ttdSiswaRaw = String(payload.ttd_siswa || "").trim();
+  const safeTtdSiswa = ttdSiswaRaw.startsWith("svgpath:") ? ttdSiswaRaw : "";
+  const cleanUserNote = stripStructuredTagsFromNote(payload.catatan_perkembangan);
+  const f0701Tag = serializeFormat0701Tag({
+    bukuLaporan,
+    dp: aktivitasDp,
+    mt: aktivitasMt,
+    krt: aktivitasKrt,
+    kompetensiList: kompetensiArr,
+    kondisiBengkel: kondisiCheck
+  });
+  const noteCombined = [cleanUserNote, f0701Tag].filter(Boolean).join(" ").trim();
+  const stageStr = String(payload.tahap_monitoring);
+  const stageNum = extractStageNumber(stageStr);
+  if (stageNum < 1 || stageNum > 8) {
+    throw new MonitoringWorkflowError(
+      400,
+      "Tahap Monitoring tidak valid (harus Tahap 1 sampai Tahap 8)."
+    );
+  }
+  const stageControl = await adapter.getStageControl();
+  const hasPerJurusan = Boolean(
+    stageControl.perJurusan && Object.keys(stageControl.perJurusan).length > 0
+  );
+  const sheetsToFetch = [
+    ...stageControl.requireIssuedLetter !== false ? ["Log_Penerbitan_Surat"] : [],
+    ...hasPerJurusan ? ["Master_Jurusan"] : [],
+    "Monitoring_5_Tahap"
+  ];
+  const precheckSheets = await adapter.fetchBatchSheets(sheetsToFetch, ["Log_Penerbitan_Surat", "Monitoring_5_Tahap"]).catch(() => ({}));
+  const jurusanCatalog = buildJurusanCatalog(precheckSheets["Master_Jurusan"] || []);
+  const studentPolicy = resolveMonitoringStagePolicy(
+    stageControl,
+    String(payload.jurusan || ""),
+    jurusanCatalog
+  );
+  if (!studentPolicy.enabledStages.includes(stageNum)) {
+    throw new MonitoringWorkflowError(
+      403,
+      `${stageStr} tidak termasuk tahapan monitoring aktif untuk jurusan ${studentPolicy.jurusanCode || String(payload.jurusan || "ini")}.`,
+      "STAGE_DISABLED_FOR_JURUSAN"
+    );
+  }
+  if (!studentPolicy.unlockedStages.includes(stageNum)) {
+    throw new MonitoringWorkflowError(
+      403,
+      stageControl.lockedReason ? `${stageStr} sedang dikunci oleh SuperAdmin (${stageControl.lockedReason}).` : `${stageStr} sedang dikunci sementara oleh SuperAdmin. Riwayat yang sudah tersimpan hanya dapat dilihat (Read-Only).`,
+      "STAGE_GLOBALLY_LOCKED"
+    );
+  }
+  if (stageControl.requireIssuedLetter !== false) {
+    const { issuedStages } = resolveIssuedStagesForDudi(
+      precheckSheets["Log_Penerbitan_Surat"] || [],
+      String(payload.dudi_id || ""),
+      String(payload.nama_dudi || "")
+    );
+    if (!issuedStages.includes(stageNum)) {
+      throw new MonitoringWorkflowError(
+        403,
+        `Surat ${stageStr} untuk DUDI "${String(payload.nama_dudi || "ini").trim()}" belum diterbitkan Admin Hubin di Pusat Dokumen. Harap konfirmasi penerbitan surat terlebih dahulu.`,
+        "LETTER_NOT_ISSUED"
+      );
+    }
+  }
+  const monRows = precheckSheets["Monitoring_5_Tahap"] || [];
+  const prevEnabledStage = getPreviousEnabledStage(studentPolicy.enabledStages, stageNum);
+  if (studentPolicy.requireSequential && prevEnabledStage !== null) {
+    const summary = buildStudentMonitoringSummary(
+      {
+        nis: cleanNis,
+        nama: String(payload.nama_siswa || ""),
+        idPenempatan: inputIdPenempatan,
+        dudi_name: String(payload.nama_dudi || "")
+      },
+      monRows,
+      []
+    );
+    if (!summary.completedStages.includes(prevEnabledStage)) {
+      const prevStageLabel = getStageValueByNumber(prevEnabledStage);
+      throw new MonitoringWorkflowError(
+        400,
+        `${stageStr} masih terkunci. Harap isi dan simpan ${prevStageLabel} untuk ${payload.nama_siswa} terlebih dahulu.`,
+        "STAGE_LOCKED"
+      );
+    }
+  }
+  const matchedExistingRow = findMatchingMonitoringRow(
+    monRows,
+    stageNum,
+    cleanNis,
+    inputIdPenempatan,
+    existingMonId
+  );
+  if (matchedExistingRow) {
+    existingMonId = pickField(matchedExistingRow, "ID_Monitoring", "idMonitoring", "id") || existingMonId;
+  }
+  const isUpdate = Boolean(existingMonId);
+  const idMonitoring = existingMonId || generateMonitoringId();
+  const inputPemimpin = String(payload.nama_pemimpin || "").trim();
+  const inputPic = String(payload.nama_pic || "").trim();
+  const inputTelpDudi = String(payload.no_telp_dudi || "").trim();
+  const inputHariKerja = String(payload.hari_kerja || "").trim();
+  const inputJamKerja = String(payload.jam_kerja || "").trim();
+  const inputTelpDigits = inputTelpDudi.replace(/\D/g, "");
+  if (stageNum === 1 || payload.dudi_contact_submitted) {
+    if (!inputPemimpin || inputPemimpin === "-" || !inputPic || inputPic === "-" || inputTelpDigits.length < 7) {
+      throw new MonitoringWorkflowError(
+        400,
+        "Nama Pemimpin DUDI, Nama PIC/Pendamping, dan No. Telp/WhatsApp DUDI wajib diisi lengkap.",
+        "DUDI_CONTACT_REQUIRED"
+      );
+    }
+    if (payload.dudi_contact_submitted && payload.spelling_confirmed !== true) {
+      throw new MonitoringWorkflowError(
+        400,
+        "Harap centang konfirmasi kebenaran data dan ejaan sebelum menyimpan.",
+        "SPELLING_CONFIRMATION_REQUIRED"
+      );
+    }
+  }
+  const sakit = Math.max(0, Math.round(Number(payload.sakit ?? 0) || 0));
+  const izin = Math.max(0, Math.round(Number(payload.izin ?? 0) || 0));
+  const alpha = Math.max(0, Math.round(Number(payload.alpha ?? 0) || 0));
+  const nilaiMuncul = Boolean(payload.nilai_pkl_muncul);
+  let k3lh = 0;
+  let softskill = 0;
+  let teknis = 0;
+  let alurBisnis = 0;
+  let avgScore = 0;
+  if (nilaiMuncul) {
+    k3lh = Math.min(100, Math.max(0, Number(payload.nilai_k3lh ?? 0) || 0));
+    softskill = Math.min(100, Math.max(0, Number(payload.nilai_softskill ?? 0) || 0));
+    teknis = Math.min(100, Math.max(0, Number(payload.nilai_kompetensi_teknis ?? 0) || 0));
+    alurBisnis = Math.min(100, Math.max(0, Number(payload.nilai_alur_bisnis ?? 0) || 0));
+    avgScore = calculateEqualWeightedAverage(k3lh, softskill, teknis, alurBisnis);
+  }
+  const resolvedDudiId = await resolveDudiIdFallback(
+    adapter,
+    String(payload.dudi_id || "").trim(),
+    String(payload.nama_dudi || "")
+  );
+  const idPenempatan = String(payload.id_penempatan || `PLT-${cleanNis}`);
+  const sheetRow = {
+    id: idMonitoring,
+    ID_Monitoring: idMonitoring,
+    idMonitoring,
+    ID_Penempatan: idPenempatan,
+    idPenempatan,
+    ID_DUDI: resolvedDudiId,
+    idDudi: resolvedDudiId,
+    DUDI_Tujuan: String(payload.nama_dudi || ""),
+    dudiTujuan: String(payload.nama_dudi || ""),
+    Alamat_DUDI: String(payload.alamat_dudi || ""),
+    alamatDudi: String(payload.alamat_dudi || ""),
+    NIS: cleanNis,
+    nis: cleanNis,
+    Nama_Siswa: String(payload.nama_siswa || ""),
+    namaSiswa: String(payload.nama_siswa || ""),
+    Jurusan: String(payload.jurusan || ""),
+    jurusan: String(payload.jurusan || ""),
+    ID_Guru_Pendamping: String(payload.guru_id || ""),
+    idGuruPendamping: String(payload.guru_id || ""),
+    Guru_Pendamping: String(payload.guru_pembimbing || ""),
+    guruPendamping: String(payload.guru_pembimbing || ""),
+    Tahap: stageStr,
+    tahap: stageStr,
+    Tanggal_Kunjungan: tglVal,
+    tanggalKunjungan: tglVal,
+    Sakit: sakit,
+    sakit,
+    Izin: izin,
+    izin,
+    Alpha: alpha,
+    alpha,
+    Nilai_PKL_Muncul: nilaiMuncul ? "Ya" : "Belum",
+    nilaiPklMuncul: nilaiMuncul,
+    Nilai_K3LH: nilaiMuncul ? k3lh : "",
+    nilaiK3lh: nilaiMuncul ? k3lh : "",
+    Nilai_Softskills: nilaiMuncul ? softskill : "",
+    Nilai_Softskill: nilaiMuncul ? softskill : "",
+    nilaiSoftskill: nilaiMuncul ? softskill : "",
+    Nilai_Hardskills: nilaiMuncul ? teknis : "",
+    Nilai_Kompetensi_Teknis: nilaiMuncul ? teknis : "",
+    nilaiKompetensiTeknis: nilaiMuncul ? teknis : "",
+    Nilai_Alur_Bisnis_Dunia_Kerja: nilaiMuncul ? alurBisnis : "",
+    Nilai_Alur_Bisnis: nilaiMuncul ? alurBisnis : "",
+    nilaiAlurBisnis: nilaiMuncul ? alurBisnis : "",
+    Nilai_rata_rata: nilaiMuncul ? avgScore : "",
+    Nilai_Rata_Rata: nilaiMuncul ? avgScore : "",
+    nilaiRataRata: nilaiMuncul ? avgScore : "",
+    Catatan_Kunjungan: noteCombined,
+    catatanKunjungan: noteCombined,
+    Buku_Laporan: bukuLaporan,
+    bukuLaporan,
+    Aktivitas_DP: aktivitasDp,
+    aktivitasDp,
+    Aktivitas_MT: aktivitasMt,
+    aktivitasMt,
+    Aktivitas_KRT: aktivitasKrt,
+    aktivitasKrt,
+    Kompetensi_Didapat: kompetensiSerialized,
+    kompetensiDidapat: kompetensiSerialized,
+    Kondisi_Bengkel: kondisiSerialized,
+    kondisiBengkel: kondisiSerialized,
+    TTD_Siswa: safeTtdSiswa,
+    ttdSiswa: safeTtdSiswa,
+    Foto_Bukti_Drive: "",
+    fotoBuktiUrl: "",
+    Nilai_DUDI_Terkumpul: nilaiMuncul && avgScore > 0 ? "Ya" : "Belum",
+    nilaiDudiTerkumpul: nilaiMuncul && avgScore > 0,
+    Blangko_Sertifikat_Bawa: stageNum >= studentPolicy.gradeStage ? "Ya" : "Belum",
+    blangkoSertifikatBawa: stageNum >= studentPolicy.gradeStage,
+    Status_Tahap: "Terlaksana",
+    statusTahap: "Terlaksana"
+  };
+  const persistedMonitoring = GoogleDriveSheetService.getInstance().stripFormulaManagedFields(
+    "Monitoring_5_Tahap",
+    matchedExistingRow?._sheetRowNumber ? { ...sheetRow, _sheetRowNumber: matchedExistingRow._sheetRowNumber } : sheetRow
+  );
+  const writeReceipt = await adapter.writeSingleMonitoring(
+    isUpdate ? "UPDATE" : "CREATE",
+    persistedMonitoring
+  );
+  let dudiContactSynced = false;
+  let gradeSynced = false;
+  const sideEffects = [];
+  if (inputPemimpin || inputPic || inputTelpDudi || inputHariKerja || inputJamKerja) {
+    sideEffects.push(async () => {
+      try {
+        dudiContactSynced = await adapter.syncDudiContact({
+          dudiId: resolvedDudiId || payload.dudi_id,
+          namaDudi: payload.nama_dudi,
+          alamatDudi: payload.alamat_dudi,
+          pemimpin: inputPemimpin,
+          pic: inputPic,
+          telp: inputTelpDudi,
+          hariKerja: inputHariKerja || void 0,
+          jamKerja: inputJamKerja || void 0,
+          allowPartialFallback: true
+        });
+      } catch {
+      }
+    });
+  }
+  if (nilaiMuncul && avgScore > 0) {
+    sideEffects.push(async () => {
+      try {
+        gradeSynced = await adapter.upsertNilaiDanSertifikat({
+          cleanNis,
+          idPenempatan,
+          idDudi: resolvedDudiId,
+          namaSiswa: String(payload.nama_siswa || ""),
+          jurusan: String(payload.jurusan || ""),
+          kelas: String(payload.kelas || "-"),
+          namaDudi: String(payload.nama_dudi || ""),
+          k3lh,
+          softskill,
+          teknis,
+          alurBisnis,
+          avgScore,
+          tglVal
+        });
+      } catch {
+      }
+    });
+  }
+  if (sideEffects.length > 0) {
+    if (adapter.runSideEffectsConcurrently) {
+      await Promise.all(sideEffects.map((fn) => fn()));
+    } else {
+      for (const fn of sideEffects) await fn();
+    }
+  }
+  if (!writeReceipt.verified) {
+    throw new MonitoringWorkflowError(
+      502,
+      "Data belum terverifikasi tersimpan di server. Silakan kirim ulang.",
+      "SERVER_VERIFICATION_FAILED"
+    );
+  }
+  return {
+    success: true,
+    verifiedInSpreadsheet: Boolean(writeReceipt.verified),
+    sheetRowNumber: writeReceipt.sheetRowNumber,
+    savedAt: writeReceipt.savedAt,
+    gradeSynced,
+    dudiContactSynced,
+    dudiContact: buildDudiContactSummary({
+      pemimpin: inputPemimpin,
+      pic: inputPic,
+      telp: inputTelpDudi,
+      hariKerja: inputHariKerja,
+      jamKerja: inputJamKerja
+    }),
+    message: `Data ${stageStr} berhasil ${isUpdate ? "diperbarui" : "disimpan"} ke Cloud Server.`,
+    monitoring: sheetRow
+  };
+}
+async function executeSubmitMonitoringBatchWorkflow(payload, adapter) {
+  const targetDudiId = String(payload?.dudi_id || "").trim();
+  const targetDudiNama = String(payload?.nama_dudi || "").trim();
+  const stageStrInput = String(payload?.tahap_monitoring || "").trim();
+  const stageNum = extractStageNumber(stageStrInput);
+  const tglVal = normalizeToIsoDate(payload?.tanggal) || getTodayWibIsoDate();
+  const rawStudents = Array.isArray(payload?.students) ? payload.students : [];
+  if (!targetDudiId && !targetDudiNama) {
+    throw new MonitoringWorkflowError(400, "Identitas DUDI wajib disertakan.");
+  }
+  if (stageNum < 2 || stageNum > 8) {
+    throw new MonitoringWorkflowError(400, "Batch monitoring hanya berlaku untuk Tahap 2 sampai Tahap 8.");
+  }
+  const stageStr = stageStrInput || getStageValueByNumber(stageNum);
+  const isWithdrawalStage = stageNum === 8;
+  const validStudents = rawStudents.filter(
+    (s) => s && (String(s.nis || "").trim() || String(s.nama_siswa || "").trim())
+  );
+  if (validStudents.length === 0) {
+    throw new MonitoringWorkflowError(400, "Pilih minimal 1 siswa yang akan disimpan pada tahap ini.");
+  }
+  let kompetensiArr = [];
+  let kompetensiSerialized = "";
+  let kondisiCheck = parseKondisiBengkel(null);
+  let kondisiSerialized = "";
+  let penarikanConfirmed = false;
+  let rekomendasiKemitraan = "";
+  if (isWithdrawalStage) {
+    penarikanConfirmed = payload?.penarikan_confirmed === true;
+    if (!penarikanConfirmed) {
+      throw new MonitoringWorkflowError(
+        400,
+        "Harap centang konfirmasi serah terima & penarikan siswa dengan pihak DUDI."
+      );
+    }
+    const rawRek = String(payload?.rekomendasi_kemitraan || "").trim();
+    if (rawRek !== "Bersedia" && rawRek !== "Evaluasi" && rawRek !== "Tidak Bersedia") {
+      throw new MonitoringWorkflowError(
+        400,
+        "Harap pilih status Rekomendasi Kemitraan DUDI untuk angkatan berikutnya."
+      );
+    }
+    rekomendasiKemitraan = rawRek;
+  } else {
+    kompetensiArr = parseKompetensiList(payload?.kompetensi_siswa);
+    if (kompetensiArr.length < 2) {
+      throw new MonitoringWorkflowError(
+        400,
+        "Harap isikan minimal 2 baris Kompetensi yang didapat pada Blok Bengkel DUDI."
+      );
+    }
+    kompetensiSerialized = serializeKompetensiList(kompetensiArr);
+    kondisiCheck = parseKondisiBengkel(payload?.kondisi_bengkel);
+    if (!kondisiCheck.volumePekerjaan || !kondisiCheck.relevansiPekerjaan || !kondisiCheck.kenyamanan || !kondisiCheck.kelayakan) {
+      throw new MonitoringWorkflowError(400, "Harap lengkapi seluruh kondisi & kelayakan bengkel DUDI.");
+    }
+    kondisiSerialized = serializeKondisiBengkel(kondisiCheck);
+  }
+  const inputPemimpin = String(payload?.nama_pemimpin || "").trim();
+  const inputPic = String(payload?.nama_pic || "").trim();
+  const inputTelpDudi = String(payload?.no_telp_dudi || "").trim();
+  const inputHariKerja = String(payload?.hari_kerja || "").trim();
+  const inputJamKerja = String(payload?.jam_kerja || "").trim();
+  const inputTelpDigits = inputTelpDudi.replace(/\D/g, "");
+  if (payload?.dudi_contact_submitted) {
+    if (!inputPemimpin || inputPemimpin === "-" || !inputPic || inputPic === "-" || inputTelpDigits.length < 7) {
+      throw new MonitoringWorkflowError(
+        400,
+        "Nama Pemimpin DUDI, Nama PIC/Pendamping, dan No. Telp/WhatsApp DUDI wajib diisi lengkap.",
+        "DUDI_CONTACT_REQUIRED"
+      );
+    }
+  }
+  const stageControl = await adapter.getStageControl();
+  const hasPerJurusan = Boolean(
+    stageControl.perJurusan && Object.keys(stageControl.perJurusan).length > 0
+  );
+  const sheetsToFetch = [
+    ...stageControl.requireIssuedLetter !== false ? ["Log_Penerbitan_Surat"] : [],
+    ...hasPerJurusan ? ["Master_Jurusan"] : [],
+    ...isWithdrawalStage ? ["data_plotting"] : [],
+    "Monitoring_5_Tahap"
+  ];
+  const freshList = [
+    "Log_Penerbitan_Surat",
+    "Monitoring_5_Tahap",
+    ...isWithdrawalStage ? ["data_plotting"] : []
+  ];
+  const precheckSheets = await adapter.fetchBatchSheets(sheetsToFetch, freshList).catch(() => ({}));
+  if (stageControl.requireIssuedLetter !== false) {
+    const { issuedStages } = resolveIssuedStagesForDudi(
+      precheckSheets["Log_Penerbitan_Surat"] || [],
+      targetDudiId,
+      targetDudiNama
+    );
+    if (!issuedStages.includes(stageNum)) {
+      throw new MonitoringWorkflowError(
+        403,
+        `Surat ${stageStr} untuk DUDI "${targetDudiNama || "ini"}" belum diterbitkan Admin Hubin di Pusat Dokumen.`,
+        "LETTER_NOT_ISSUED"
+      );
+    }
+  }
+  const jurusanCatalog = buildJurusanCatalog(precheckSheets["Master_Jurusan"] || []);
+  const monRows = precheckSheets["Monitoring_5_Tahap"] || [];
+  const plottingRows = precheckSheets["data_plotting"] || [];
+  const resolvedDudiId = await resolveDudiIdFallback(adapter, targetDudiId, targetDudiNama);
+  const sheetService = GoogleDriveSheetService.getInstance();
+  const rowsToCreate = [];
+  const rowsToUpdate = [];
+  const orderedWrites = [];
+  const gradesToSync = [];
+  const results = [];
+  for (let stuIdx = 0; stuIdx < validStudents.length; stuIdx += 1) {
+    const stu = validStudents[stuIdx];
+    const cleanNis = stripNisSymbols(stu.nis) || String(stu.nis || "").trim();
+    const namaSiswa = String(stu.nama_siswa || "").trim();
+    const inputIdPenempatan = String(stu.id_penempatan || `PLT-${cleanNis}`).trim();
+    let existingMonId = String(stu.existing_monitoring_id || "").trim();
+    const studentPolicy = resolveMonitoringStagePolicy(
+      stageControl,
+      String(stu.jurusan || ""),
+      jurusanCatalog
+    );
+    if (!studentPolicy.enabledStages.includes(stageNum)) {
+      throw new MonitoringWorkflowError(
+        403,
+        `${stageStr} tidak termasuk tahapan aktif untuk ${namaSiswa || cleanNis}.`,
+        "STAGE_DISABLED_FOR_JURUSAN"
+      );
+    }
+    if (!studentPolicy.unlockedStages.includes(stageNum)) {
+      throw new MonitoringWorkflowError(
+        403,
+        stageControl.lockedReason ? `${stageStr} sedang dikunci oleh SuperAdmin (${stageControl.lockedReason}).` : `${stageStr} sedang dikunci sementara oleh SuperAdmin.`,
+        "STAGE_GLOBALLY_LOCKED"
+      );
+    }
+    const prevEnabledStage = getPreviousEnabledStage(studentPolicy.enabledStages, stageNum);
+    const needStuSummary = studentPolicy.requireSequential && prevEnabledStage !== null || isWithdrawalStage;
+    const stuSummary = needStuSummary ? buildStudentMonitoringSummary(
+      {
+        nis: cleanNis,
+        nama: namaSiswa,
+        idPenempatan: inputIdPenempatan,
+        dudi_name: targetDudiNama
+      },
+      monRows,
+      isWithdrawalStage ? plottingRows : []
+    ) : null;
+    if (studentPolicy.requireSequential && prevEnabledStage !== null && stuSummary) {
+      if (!stuSummary.completedStages.includes(prevEnabledStage)) {
+        const prevStageLabel = getStageValueByNumber(prevEnabledStage);
+        throw new MonitoringWorkflowError(
+          400,
+          `${stageStr} masih terkunci untuk ${namaSiswa}. Harap selesaikan ${prevStageLabel} terlebih dahulu.`,
+          "STAGE_LOCKED"
+        );
+      }
+    }
+    let bukuLaporan = "";
+    let aktivitasDp = "";
+    let aktivitasMt = "";
+    let aktivitasKrt = "";
+    let jurnalStatus = "";
+    let sertifikatStatus = "";
+    if (isWithdrawalStage) {
+      const rawJurnal = String(stu.jurnal_status || "").trim();
+      if (rawJurnal !== "Sudah Disahkan" && rawJurnal !== "Belum Lengkap") {
+        throw new MonitoringWorkflowError(
+          400,
+          `Harap pilih status Buku Jurnal / Laporan PKL untuk ${namaSiswa}.`
+        );
+      }
+      jurnalStatus = rawJurnal;
+      const rawSertifikat = String(stu.sertifikat_status || "").trim();
+      if (rawSertifikat !== "Sudah Diterima" && rawSertifikat !== "Diproses Sekolah" && rawSertifikat !== "Belum Ada") {
+        throw new MonitoringWorkflowError(
+          400,
+          `Harap pilih status Sertifikat / Surat Keterangan PKL untuk ${namaSiswa}.`
+        );
+      }
+      sertifikatStatus = rawSertifikat;
+    } else {
+      bukuLaporan = String(stu.buku_laporan || "").trim().toUpperCase();
+      if (!["BLM", "SDH", "TDK"].includes(bukuLaporan)) {
+        throw new MonitoringWorkflowError(
+          400,
+          `Harap pilih status Buku Laporan (Belum Selesai, Sudah Dikerjakan, atau Tidak Mengerjakan) untuk ${namaSiswa}.`
+        );
+      }
+      aktivitasDp = String(stu.aktivitas_dp || "").trim();
+      aktivitasMt = String(stu.aktivitas_mt || "").trim();
+      aktivitasKrt = String(stu.aktivitas_krt || "").trim();
+      if (!aktivitasDp || !aktivitasMt || !aktivitasKrt) {
+        throw new MonitoringWorkflowError(
+          400,
+          `Harap lengkapi ceklist Kedisiplinan, Motivasi, dan Kreativitas untuk ${namaSiswa}.`
+        );
+      }
+    }
+    const ttdSiswaRaw = String(stu.ttd_siswa || "").trim();
+    const safeTtdSiswa = ttdSiswaRaw.startsWith("svgpath:") ? ttdSiswaRaw : "";
+    if (stageControl.requireStudentSignature === true && !safeTtdSiswa) {
+      throw new MonitoringWorkflowError(400, `Tanda Tangan Siswa wajib diisi untuk ${namaSiswa}.`);
+    }
+    const sakit = isWithdrawalStage ? 0 : Math.max(0, Math.round(Number(stu.sakit ?? 0) || 0));
+    const izin = isWithdrawalStage ? 0 : Math.max(0, Math.round(Number(stu.izin ?? 0) || 0));
+    const alpha = isWithdrawalStage ? 0 : Math.max(0, Math.round(Number(stu.alpha ?? 0) || 0));
+    const hasPayloadScores = Boolean(stu.nilai_pkl_muncul);
+    const existingSavedGrade = stuSummary?.hasSubmittedGrades ? stuSummary.submittedGradeSummary : null;
+    const nilaiMuncul = isWithdrawalStage ? !existingSavedGrade || hasPayloadScores : hasPayloadScores;
+    let k3lh = 0;
+    let softskill = 0;
+    let teknis = 0;
+    let alurBisnis = 0;
+    let avgScore = 0;
+    if (nilaiMuncul) {
+      k3lh = Math.min(100, Math.max(0, Number(stu.nilai_k3lh ?? 0) || 0));
+      softskill = Math.min(100, Math.max(0, Number(stu.nilai_softskill ?? 0) || 0));
+      teknis = Math.min(100, Math.max(0, Number(stu.nilai_kompetensi_teknis ?? 0) || 0));
+      alurBisnis = Math.min(100, Math.max(0, Number(stu.nilai_alur_bisnis ?? 0) || 0));
+      if ([k3lh, softskill, teknis, alurBisnis].some((v) => !Number.isFinite(v) || v < 1 || v > 100)) {
+        throw new MonitoringWorkflowError(
+          400,
+          isWithdrawalStage ? `Nilai Final PKL (1\u2013100) untuk ${namaSiswa} wajib diisi lengkap sebelum penarikan.` : `Keempat nilai PKL (1\u2013100) untuk ${namaSiswa} wajib diisi lengkap.`
+        );
+      }
+      avgScore = calculateEqualWeightedAverage(k3lh, softskill, teknis, alurBisnis);
+    }
+    const cleanUserNote = stripStructuredTagsFromNote(stu.catatan_perkembangan);
+    const structuredTag = isWithdrawalStage ? serializePenarikanTag({
+      serahTerimaConfirmed: penarikanConfirmed,
+      rekomendasiKemitraan,
+      jurnalStatus,
+      sertifikatStatus
+    }) : serializeFormat0701Tag({
+      bukuLaporan,
+      dp: aktivitasDp,
+      mt: aktivitasMt,
+      krt: aktivitasKrt,
+      kompetensiList: kompetensiArr,
+      kondisiBengkel: kondisiCheck
+    });
+    const noteCombined = [cleanUserNote, structuredTag].filter(Boolean).join(" ").trim();
+    const matchedExistingRow = findMatchingMonitoringRow(
+      monRows,
+      stageNum,
+      cleanNis,
+      inputIdPenempatan,
+      existingMonId
+    );
+    if (matchedExistingRow) {
+      existingMonId = pickField(matchedExistingRow, "ID_Monitoring", "idMonitoring", "id") || existingMonId;
+    }
+    const isUpdate = Boolean(existingMonId);
+    const idMonitoring = existingMonId || generateMonitoringId();
+    const sheetRow = {
+      id: idMonitoring,
+      ID_Monitoring: idMonitoring,
+      idMonitoring,
+      ID_Penempatan: inputIdPenempatan,
+      idPenempatan: inputIdPenempatan,
+      ID_DUDI: resolvedDudiId,
+      idDudi: resolvedDudiId,
+      DUDI_Tujuan: targetDudiNama,
+      dudiTujuan: targetDudiNama,
+      Alamat_DUDI: String(payload?.alamat_dudi || ""),
+      alamatDudi: String(payload?.alamat_dudi || ""),
+      NIS: cleanNis,
+      nis: cleanNis,
+      Nama_Siswa: namaSiswa,
+      namaSiswa,
+      Jurusan: String(stu.jurusan || ""),
+      jurusan: String(stu.jurusan || ""),
+      ID_Guru_Pendamping: String(payload?.guru_id || ""),
+      idGuruPendamping: String(payload?.guru_id || ""),
+      Guru_Pendamping: String(payload?.guru_pembimbing || ""),
+      guruPendamping: String(payload?.guru_pembimbing || ""),
+      Tahap: stageStr,
+      tahap: stageStr,
+      Tanggal_Kunjungan: tglVal,
+      tanggalKunjungan: tglVal,
+      Sakit: sakit,
+      sakit,
+      Izin: izin,
+      izin,
+      Alpha: alpha,
+      alpha,
+      Nilai_PKL_Muncul: nilaiMuncul ? "Ya" : "Belum",
+      nilaiPklMuncul: nilaiMuncul,
+      Nilai_K3LH: nilaiMuncul ? k3lh : "",
+      nilaiK3lh: nilaiMuncul ? k3lh : "",
+      Nilai_Softskills: nilaiMuncul ? softskill : "",
+      Nilai_Softskill: nilaiMuncul ? softskill : "",
+      nilaiSoftskill: nilaiMuncul ? softskill : "",
+      Nilai_Hardskills: nilaiMuncul ? teknis : "",
+      Nilai_Kompetensi_Teknis: nilaiMuncul ? teknis : "",
+      nilaiKompetensiTeknis: nilaiMuncul ? teknis : "",
+      Nilai_Alur_Bisnis_Dunia_Kerja: nilaiMuncul ? alurBisnis : "",
+      Nilai_Alur_Bisnis: nilaiMuncul ? alurBisnis : "",
+      nilaiAlurBisnis: nilaiMuncul ? alurBisnis : "",
+      Nilai_rata_rata: nilaiMuncul ? avgScore : "",
+      Nilai_Rata_Rata: nilaiMuncul ? avgScore : "",
+      nilaiRataRata: nilaiMuncul ? avgScore : "",
+      Catatan_Kunjungan: noteCombined,
+      catatanKunjungan: noteCombined,
+      Buku_Laporan: bukuLaporan,
+      bukuLaporan,
+      Aktivitas_DP: aktivitasDp,
+      aktivitasDp,
+      Aktivitas_MT: aktivitasMt,
+      aktivitasMt,
+      Aktivitas_KRT: aktivitasKrt,
+      aktivitasKrt,
+      Kompetensi_Didapat: kompetensiSerialized,
+      kompetensiDidapat: kompetensiSerialized,
+      Kondisi_Bengkel: kondisiSerialized,
+      kondisiBengkel: kondisiSerialized,
+      TTD_Siswa: safeTtdSiswa,
+      ttdSiswa: safeTtdSiswa,
+      Foto_Bukti_Drive: "",
+      fotoBuktiUrl: "",
+      Nilai_DUDI_Terkumpul: nilaiMuncul && avgScore > 0 ? "Ya" : existingSavedGrade ? "Ya" : "Belum",
+      nilaiDudiTerkumpul: Boolean(nilaiMuncul && avgScore > 0 || existingSavedGrade),
+      Blangko_Sertifikat_Bawa: isWithdrawalStage ? sertifikatStatus === "Sudah Diterima" ? "Ya" : "Belum" : stageNum >= studentPolicy.gradeStage ? "Ya" : "Belum",
+      blangkoSertifikatBawa: isWithdrawalStage ? sertifikatStatus === "Sudah Diterima" : stageNum >= studentPolicy.gradeStage,
+      Status_Tahap: "Terlaksana",
+      statusTahap: "Terlaksana",
+      Verifikasi_Kakomli: isUpdate ? String(matchedExistingRow?.Verifikasi_Kakomli ?? matchedExistingRow?.verifikasiKakomli ?? "") : "",
+      verifikasiKakomli: isUpdate ? String(matchedExistingRow?.Verifikasi_Kakomli ?? matchedExistingRow?.verifikasiKakomli ?? "") : "",
+      Verifikasi_Hubin: isUpdate ? String(matchedExistingRow?.Verifikasi_Hubin ?? matchedExistingRow?.verifikasiHubin ?? "") : "",
+      verifikasiHubin: isUpdate ? String(matchedExistingRow?.Verifikasi_Hubin ?? matchedExistingRow?.verifikasiHubin ?? "") : ""
+    };
+    const persistedRow = sheetService.stripFormulaManagedFields(
+      "Monitoring_5_Tahap",
+      matchedExistingRow?._sheetRowNumber ? { ...sheetRow, _sheetRowNumber: matchedExistingRow._sheetRowNumber } : sheetRow
+    );
+    const writeAction = isUpdate ? "UPDATE" : "CREATE";
+    if (isUpdate) {
+      rowsToUpdate.push(persistedRow);
+    } else {
+      rowsToCreate.push(persistedRow);
+    }
+    orderedWrites.push({ action: writeAction, row: persistedRow, index: stuIdx });
+    if (nilaiMuncul && avgScore > 0) {
+      gradesToSync.push({
+        cleanNis,
+        idPenempatan: inputIdPenempatan,
+        idDudi: resolvedDudiId,
+        namaSiswa,
+        jurusan: String(stu.jurusan || ""),
+        kelas: String(stu.kelas || "-"),
+        namaDudi: targetDudiNama,
+        k3lh,
+        softskill,
+        teknis,
+        alurBisnis,
+        avgScore,
+        tglVal,
+        ...isWithdrawalStage ? { statusPenempatan: "Selesai PKL" } : {}
+      });
+    }
+    const effectiveReceiptAvg = nilaiMuncul && avgScore > 0 ? avgScore : existingSavedGrade?.rataRata;
+    const effectiveReceiptSummary = nilaiMuncul && avgScore > 0 ? {
+      monitoringId: idMonitoring,
+      k3lh,
+      softskill,
+      teknis,
+      alurBisnis,
+      rataRata: avgScore,
+      tahapDiinput: stageStr,
+      tanggal: tglVal
+    } : existingSavedGrade && existingSavedGrade.rataRata > 0 ? {
+      monitoringId: existingSavedGrade.monitoringId || idMonitoring,
+      k3lh: Number(existingSavedGrade.k3lh ?? 0),
+      softskill: Number(existingSavedGrade.softskill ?? 0),
+      teknis: Number(existingSavedGrade.teknis ?? 0),
+      alurBisnis: Number(existingSavedGrade.alurBisnis ?? 0),
+      rataRata: existingSavedGrade.rataRata,
+      tahapDiinput: existingSavedGrade.tahapDiinput || stageStr,
+      tanggal: existingSavedGrade.tanggal || tglVal
+    } : void 0;
+    results.push({
+      nis: cleanNis,
+      namaSiswa,
+      idPenempatan: inputIdPenempatan,
+      idMonitoring,
+      tanggal: tglVal,
+      sakit,
+      izin,
+      alpha,
+      bukuLaporan,
+      aktivitasDp,
+      aktivitasMt,
+      aktivitasKrt,
+      ...isWithdrawalStage ? { jurnalStatus, sertifikatStatus } : {},
+      ttdSiswa: safeTtdSiswa,
+      catatan: cleanUserNote,
+      status: "Terlaksana",
+      ...effectiveReceiptAvg && effectiveReceiptAvg > 0 ? {
+        gradeAvg: effectiveReceiptAvg,
+        gradePredikat: getPredikatFromScore(effectiveReceiptAvg),
+        ...effectiveReceiptSummary ? { gradeSummary: effectiveReceiptSummary } : {}
+      } : {}
+    });
+  }
+  const { lastReceipt } = await adapter.writeMonitoringBatch({
+    rowsToCreate,
+    rowsToUpdate,
+    orderedWrites
+  });
+  if (!lastReceipt.verified) {
+    throw new MonitoringWorkflowError(
+      502,
+      "Data batch monitoring belum terverifikasi tersimpan di server. Silakan kirim ulang.",
+      "SERVER_VERIFICATION_FAILED"
+    );
+  }
+  let dudiContactSynced = false;
+  if (inputPemimpin || inputPic || inputTelpDudi || inputHariKerja || inputJamKerja) {
+    dudiContactSynced = await adapter.syncDudiContact({
+      dudiId: resolvedDudiId || targetDudiId,
+      namaDudi: targetDudiNama,
+      alamatDudi: payload?.alamat_dudi,
+      pemimpin: inputPemimpin,
+      pic: inputPic,
+      telp: inputTelpDudi,
+      hariKerja: inputHariKerja || void 0,
+      jamKerja: inputJamKerja || void 0,
+      allowPartialFallback: true
+    }).catch(() => false);
+  }
+  let gradeSyncedCount = 0;
+  if (gradesToSync.length > 0) {
+    if (adapter.upsertBatchNilaiDanSertifikat) {
+      try {
+        gradeSyncedCount = await adapter.upsertBatchNilaiDanSertifikat(gradesToSync);
+      } catch {
+      }
+    } else {
+      for (const gradeItem of gradesToSync) {
+        try {
+          const synced = await adapter.upsertNilaiDanSertifikat(gradeItem);
+          if (synced) gradeSyncedCount += 1;
+        } catch {
+        }
+      }
+    }
+  }
+  let statusSelesaiUpdatedCount = 0;
+  if (isWithdrawalStage) {
+    statusSelesaiUpdatedCount = await adapter.syncStudentsCompletedPklStatus({
+      nisList: results.map((r) => r.nis),
+      placementIds: results.map((r) => r.idPenempatan)
+    }).catch(() => 0);
+  }
+  return {
+    success: true,
+    verifiedInSpreadsheet: Boolean(lastReceipt.verified),
+    sheetRowNumber: lastReceipt.sheetRowNumber,
+    savedAt: lastReceipt.savedAt || (/* @__PURE__ */ new Date()).toISOString(),
+    savedCount: results.length,
+    gradeSyncedCount,
+    statusSelesaiUpdatedCount,
+    dudiContactSynced,
+    dudiContact: buildDudiContactSummary({
+      pemimpin: inputPemimpin,
+      pic: inputPic,
+      telp: inputTelpDudi,
+      hariKerja: inputHariKerja,
+      jamKerja: inputJamKerja
+    }),
+    results,
+    message: isWithdrawalStage ? `Penarikan ${results.length} siswa tersimpan di Cloud Server & status diperbarui ke Selesai PKL.` : `Data ${stageStr} berhasil disimpan ke Cloud Server untuk ${results.length} siswa.`
+  };
+}
+async function executeSubmitDeliveryValidationWorkflow(payload, adapter) {
+  const targetDudiId = String(payload?.dudi_id || "").trim();
+  const targetDudiNama = String(payload?.nama_dudi || "").trim();
+  const inputPemimpin = String(payload?.nama_pemimpin || "").trim();
+  const inputPic = String(payload?.nama_pic || "").trim();
+  const inputTelpDudi = String(payload?.no_telp_dudi || "").trim();
+  const inputHariKerja = String(payload?.hari_kerja || "").trim();
+  const inputJamKerja = String(payload?.jam_kerja || "").trim();
+  const inputTelpDigits = inputTelpDudi.replace(/\D/g, "");
+  const fallbackTtdRaw = String(payload?.ttd_siswa || payload?.ttd_dudi || "").trim();
+  const cleanNote = stripStructuredTagsFromNote(
+    payload?.catatan_pengantaran ?? payload?.catatan_perkembangan
+  );
+  const tglVal = normalizeToIsoDate(payload?.tanggal) || getTodayWibIsoDate();
+  const rawStudents = Array.isArray(payload?.students) ? payload.students : [];
+  if (!targetDudiId && !targetDudiNama) {
+    throw new MonitoringWorkflowError(400, "Identitas DUDI wajib disertakan.");
+  }
+  if (!inputPemimpin || inputPemimpin === "-" || !inputPic || inputPic === "-" || inputTelpDigits.length < 7) {
+    throw new MonitoringWorkflowError(
+      400,
+      "Nama Pemimpin DUDI, Nama PIC / Pembimbing DUDI, dan No. Telp / WhatsApp DUDI wajib diisi lengkap.",
+      "DUDI_CONTACT_REQUIRED"
+    );
+  }
+  if (!inputHariKerja || !inputJamKerja) {
+    throw new MonitoringWorkflowError(
+      400,
+      "Hari Kerja dan Jam Kerja DUDI wajib dilengkapi saat Pengantaran.",
+      "DUDI_SCHEDULE_REQUIRED"
+    );
+  }
+  if (payload?.spelling_confirmed !== true) {
+    throw new MonitoringWorkflowError(
+      400,
+      "Harap centang konfirmasi validasi petugas & jadwal DUDI terlebih dahulu.",
+      "SPELLING_CONFIRMATION_REQUIRED"
+    );
+  }
+  const validStudents = rawStudents.filter(
+    (s) => s && (String(s.nis || "").trim() || String(s.nama_siswa || "").trim())
+  );
+  if (validStudents.length === 0) {
+    throw new MonitoringWorkflowError(400, "Pilih minimal 1 siswa yang diantar untuk DUDI ini.");
+  }
+  const stageStr = getStageValueByNumber(1);
+  const stageControl = await adapter.getStageControl();
+  if (!stageControl.unlockedStages.includes(1)) {
+    throw new MonitoringWorkflowError(
+      403,
+      stageControl.lockedReason ? `${stageStr} sedang dikunci oleh SuperAdmin (${stageControl.lockedReason}).` : `${stageStr} sedang dikunci sementara oleh SuperAdmin.`,
+      "STAGE_GLOBALLY_LOCKED"
+    );
+  }
+  if (stageControl.requireStudentSignature === true) {
+    for (const stu of validStudents) {
+      const stuTtdRaw = String(stu.ttd_siswa || fallbackTtdRaw).trim();
+      if (!stuTtdRaw.startsWith("svgpath:")) {
+        throw new MonitoringWorkflowError(
+          400,
+          `Tanda Tangan Siswa (${String(stu.nama_siswa || stu.nis || "terpilih").trim()}) wajib diisi sebagai bukti pengantaran.`,
+          "DELIVERY_TTD_REQUIRED"
+        );
+      }
+    }
+  }
+  const deliveryBatchSheets = stageControl.requireIssuedLetter !== false ? ["Log_Penerbitan_Surat", "Monitoring_5_Tahap"] : ["Monitoring_5_Tahap"];
+  const deliverySheets = await adapter.fetchBatchSheets(deliveryBatchSheets, deliveryBatchSheets).catch(() => ({}));
+  if (stageControl.requireIssuedLetter !== false) {
+    const { issuedStages } = resolveIssuedStagesForDudi(
+      deliverySheets["Log_Penerbitan_Surat"] || [],
+      targetDudiId,
+      targetDudiNama
+    );
+    if (!issuedStages.includes(1)) {
+      throw new MonitoringWorkflowError(
+        403,
+        `Surat ${stageStr} untuk DUDI "${targetDudiNama || "ini"}" belum diterbitkan Admin Hubin di Pusat Dokumen.`,
+        "LETTER_NOT_ISSUED"
+      );
+    }
+  }
+  const resolvedDudiId = await resolveDudiIdFallback(adapter, targetDudiId, targetDudiNama);
+  const monRows = deliverySheets["Monitoring_5_Tahap"] || [];
+  const sheetService = GoogleDriveSheetService.getInstance();
+  const rowsToCreate = [];
+  const rowsToUpdate = [];
+  const orderedWrites = [];
+  const results = [];
+  for (let idx = 0; idx < validStudents.length; idx += 1) {
+    const stu = validStudents[idx];
+    const cleanNis = stripNisSymbols(stu.nis) || String(stu.nis || "").trim();
+    const inputIdPenempatan = String(stu.id_penempatan || `PLT-${cleanNis}`).trim();
+    const stuTtdRaw = String(stu.ttd_siswa || fallbackTtdRaw).trim();
+    const safeStuTtd = stuTtdRaw.startsWith("svgpath:") ? stuTtdRaw : "";
+    const matchedExistingRow = findMatchingMonitoringRow(monRows, 1, cleanNis, inputIdPenempatan);
+    const existingMonId = matchedExistingRow ? pickField(matchedExistingRow, "ID_Monitoring", "idMonitoring", "id") : "";
+    const isUpdate = Boolean(existingMonId);
+    const idMonitoring = existingMonId || generateMonitoringId();
+    const sheetRow = {
+      id: idMonitoring,
+      ID_Monitoring: idMonitoring,
+      idMonitoring,
+      ID_Penempatan: inputIdPenempatan,
+      idPenempatan: inputIdPenempatan,
+      ID_DUDI: resolvedDudiId,
+      idDudi: resolvedDudiId,
+      DUDI_Tujuan: targetDudiNama,
+      dudiTujuan: targetDudiNama,
+      Alamat_DUDI: String(payload?.alamat_dudi || ""),
+      alamatDudi: String(payload?.alamat_dudi || ""),
+      NIS: cleanNis,
+      nis: cleanNis,
+      Nama_Siswa: String(stu.nama_siswa || ""),
+      namaSiswa: String(stu.nama_siswa || ""),
+      Jurusan: String(stu.jurusan || ""),
+      jurusan: String(stu.jurusan || ""),
+      ID_Guru_Pendamping: String(payload?.guru_id || ""),
+      idGuruPendamping: String(payload?.guru_id || ""),
+      Guru_Pendamping: String(payload?.guru_pembimbing || ""),
+      guruPendamping: String(payload?.guru_pembimbing || ""),
+      Tahap: stageStr,
+      tahap: stageStr,
+      Tanggal_Kunjungan: tglVal,
+      tanggalKunjungan: tglVal,
+      Sakit: 0,
+      sakit: 0,
+      Izin: 0,
+      izin: 0,
+      Alpha: 0,
+      alpha: 0,
+      Nilai_PKL_Muncul: "Belum",
+      nilaiPklMuncul: false,
+      Catatan_Kunjungan: cleanNote,
+      catatanKunjungan: cleanNote,
+      Buku_Laporan: "",
+      bukuLaporan: "",
+      Aktivitas_DP: "",
+      aktivitasDp: "",
+      Aktivitas_MT: "",
+      aktivitasMt: "",
+      Aktivitas_KRT: "",
+      aktivitasKrt: "",
+      Kompetensi_Didapat: "",
+      kompetensiDidapat: "",
+      Kondisi_Bengkel: "",
+      kondisiBengkel: "",
+      TTD_Siswa: safeStuTtd,
+      ttdSiswa: safeStuTtd,
+      Foto_Bukti_Drive: "",
+      fotoBuktiUrl: "",
+      Nilai_DUDI_Terkumpul: "Belum",
+      nilaiDudiTerkumpul: false,
+      Blangko_Sertifikat_Bawa: "Belum",
+      blangkoSertifikatBawa: false,
+      Status_Tahap: "Terlaksana",
+      statusTahap: "Terlaksana"
+    };
+    const persistedRow = sheetService.stripFormulaManagedFields(
+      "Monitoring_5_Tahap",
+      matchedExistingRow?._sheetRowNumber ? { ...sheetRow, _sheetRowNumber: matchedExistingRow._sheetRowNumber } : sheetRow
+    );
+    const writeAction = isUpdate ? "UPDATE" : "CREATE";
+    if (isUpdate) {
+      rowsToUpdate.push(persistedRow);
+    } else {
+      rowsToCreate.push(persistedRow);
+    }
+    orderedWrites.push({ action: writeAction, row: persistedRow, index: idx });
+    results.push({
+      nis: cleanNis,
+      namaSiswa: String(stu.nama_siswa || ""),
+      idPenempatan: inputIdPenempatan,
+      idMonitoring,
+      tanggal: tglVal,
+      ttdSiswa: safeStuTtd,
+      catatan: cleanNote,
+      status: "Terlaksana",
+      sheetRowNumber: matchedExistingRow?._sheetRowNumber
+    });
+  }
+  let writeResult = { lastReceipt: { verified: false }, receiptByIndex: {} };
+  let dudiContactSynced = false;
+  const runDudiSync = () => adapter.syncDudiContact({
+    dudiId: resolvedDudiId || targetDudiId,
+    namaDudi: targetDudiNama,
+    alamatDudi: payload?.alamat_dudi,
+    pemimpin: inputPemimpin,
+    pic: inputPic,
+    telp: inputTelpDudi,
+    hariKerja: inputHariKerja,
+    jamKerja: inputJamKerja,
+    allowPartialFallback: false
+  }).catch(() => false);
+  if (adapter.runSideEffectsConcurrently) {
+    const [batchRes, synced] = await Promise.all([
+      adapter.writeMonitoringBatch({ rowsToCreate, rowsToUpdate, orderedWrites }),
+      runDudiSync()
+    ]);
+    writeResult = batchRes;
+    dudiContactSynced = Boolean(synced);
+  } else {
+    dudiContactSynced = await runDudiSync();
+    writeResult = await adapter.writeMonitoringBatch({ rowsToCreate, rowsToUpdate, orderedWrites });
+  }
+  results.forEach((r, idx) => {
+    const rowReceipt = writeResult.receiptByIndex[idx];
+    if (rowReceipt?.sheetRowNumber !== void 0) {
+      r.sheetRowNumber = rowReceipt.sheetRowNumber;
+    }
+  });
+  if (!writeResult.lastReceipt.verified) {
+    throw new MonitoringWorkflowError(
+      502,
+      "Data pengantaran belum terverifikasi tersimpan di server. Silakan kirim ulang.",
+      "SERVER_VERIFICATION_FAILED"
+    );
+  }
+  return {
+    success: true,
+    verifiedInSpreadsheet: Boolean(writeResult.lastReceipt.verified),
+    sheetRowNumber: writeResult.lastReceipt.sheetRowNumber,
+    savedAt: writeResult.lastReceipt.savedAt || (/* @__PURE__ */ new Date()).toISOString(),
+    dudiContactSynced,
+    dudiContact: {
+      namaPemimpin: inputPemimpin,
+      pic: inputPic,
+      kontak: inputTelpDudi,
+      hariKerja: inputHariKerja,
+      jamKerja: inputJamKerja
+    },
+    savedCount: results.length,
+    results,
+    message: `Validasi petugas DUDI & ${stageStr} berhasil disimpan untuk ${results.length} siswa.`
+  };
+}
+async function executeUpdateMonitoringGradesWorkflow(payload, adapter) {
+  const nis = stripNisSymbols(payload.nis) || String(payload.nis || "").trim();
+  const namaSiswa = String(payload.nama_siswa || "").trim();
+  const idPenempatan = String(payload.id_penempatan || (nis ? `PLT-${nis}` : "")).trim();
+  if (!nis || !namaSiswa) {
+    throw new MonitoringWorkflowError(400, "NIS dan Nama Siswa wajib diisi untuk mengubah nilai.");
+  }
+  const k3lh = Math.min(100, Math.max(0, Number(payload.nilai_k3lh ?? 0) || 0));
+  const softskill = Math.min(100, Math.max(0, Number(payload.nilai_softskill ?? 0) || 0));
+  const teknis = Math.min(100, Math.max(0, Number(payload.nilai_kompetensi_teknis ?? 0) || 0));
+  const alurBisnis = Math.min(100, Math.max(0, Number(payload.nilai_alur_bisnis ?? 0) || 0));
+  const avgScore = calculateEqualWeightedAverage(k3lh, softskill, teknis, alurBisnis);
+  const predikat = getPredikatFromScore(avgScore);
+  const tglVal = normalizeToIsoDate(payload.tanggal) || getTodayWibIsoDate();
+  const monRows = await adapter.fetchLiveSheet("Monitoring_5_Tahap", true).catch(() => []);
+  const targetMonId = String(payload.monitoring_id || "").trim();
+  const matchedRows = monRows.filter((r) => {
+    const rMonId = pickField(r, "ID_Monitoring", "idMonitoring", "id");
+    const rNis = pickField(r, "NIS", "nis");
+    const rNisDigits = stripNisSymbols(rNis);
+    const rPlt = pickField(r, "ID_Penempatan", "idPenempatan");
+    if (targetMonId && rMonId === targetMonId) return true;
+    if (nis && (rNisDigits === nis || rNis === nis)) return true;
+    if (idPenempatan && rPlt === idPenempatan) return true;
+    return false;
+  });
+  const targetRow = (targetMonId ? matchedRows.find((r) => pickField(r, "ID_Monitoring", "idMonitoring", "id") === targetMonId) : void 0) || [...matchedRows].reverse().find((r) => {
+    const flag = normalizeStr(pickField(r, "Nilai_DUDI_Terkumpul", "nilaiDudiTerkumpul"));
+    const avg = Number(r.Nilai_rata_rata ?? r.Nilai_Rata_Rata ?? r.nilaiRataRata ?? 0);
+    return flag === "ya" || flag === "true" || avg > 0;
+  }) || matchedRows[matchedRows.length - 1];
+  let resolvedMonId = targetMonId;
+  let resolvedStage = String(payload.tahap_monitoring || getStageValueByNumber(5));
+  let resolvedDudiId = String(payload.dudi_id || "").trim();
+  if (!resolvedDudiId && targetRow) {
+    resolvedDudiId = pickField(targetRow, "ID_DUDI", "idDudi");
+  }
+  resolvedDudiId = await resolveDudiIdFallback(
+    adapter,
+    resolvedDudiId,
+    String(payload.nama_dudi || "")
+  );
+  const sheetSvc = GoogleDriveSheetService.getInstance();
+  let writeReceipt = { verified: false };
+  if (targetRow) {
+    resolvedMonId = pickField(targetRow, "ID_Monitoring", "idMonitoring", "id");
+    resolvedStage = pickField(targetRow, "Tahap", "tahap") || resolvedStage;
+    const rawNote = String(targetRow.Catatan_Kunjungan ?? targetRow.catatanKunjungan ?? "");
+    const existingF0701 = rawNote.match(/\[F0701:[^\]]+\]/i);
+    const cleanNoteBase = stripStructuredTagsFromNote(rawNote);
+    const cleanNote = [cleanNoteBase, existingF0701 ? existingF0701[0] : ""].filter(Boolean).join(" ").trim();
+    writeReceipt = await adapter.writeSingleMonitoring(
+      "UPDATE",
+      sheetSvc.stripFormulaManagedFields("Monitoring_5_Tahap", {
+        id: resolvedMonId,
+        ID_Monitoring: resolvedMonId,
+        idMonitoring: resolvedMonId,
+        _sheetRowNumber: targetRow._sheetRowNumber,
+        ID_Penempatan: pickField(targetRow, "ID_Penempatan", "idPenempatan") || idPenempatan,
+        ID_DUDI: resolvedDudiId,
+        ID_Guru_Pendamping: pickField(targetRow, "ID_Guru_Pendamping", "idGuruPendamping") || String(payload.guru_id || ""),
+        Nilai_PKL_Muncul: "Ya",
+        nilaiPklMuncul: true,
+        Nilai_K3LH: k3lh,
+        nilaiK3lh: k3lh,
+        Nilai_Softskills: softskill,
+        Nilai_Softskill: softskill,
+        nilaiSoftskill: softskill,
+        Nilai_Hardskills: teknis,
+        Nilai_Kompetensi_Teknis: teknis,
+        nilaiKompetensiTeknis: teknis,
+        Nilai_Alur_Bisnis_Dunia_Kerja: alurBisnis,
+        Nilai_Alur_Bisnis: alurBisnis,
+        nilaiAlurBisnis: alurBisnis,
+        Nilai_DUDI_Terkumpul: "Ya",
+        nilaiDudiTerkumpul: true,
+        Catatan_Kunjungan: cleanNote,
+        catatanKunjungan: cleanNote
+      })
+    );
+  } else {
+    resolvedMonId = generateMonitoringId();
+    const stageNum = extractStageNumber(resolvedStage) || 5;
+    writeReceipt = await adapter.writeSingleMonitoring(
+      "CREATE",
+      sheetSvc.stripFormulaManagedFields("Monitoring_5_Tahap", {
+        id: resolvedMonId,
+        ID_Monitoring: resolvedMonId,
+        idMonitoring: resolvedMonId,
+        ID_Penempatan: idPenempatan,
+        idPenempatan,
+        ID_DUDI: resolvedDudiId,
+        NIS: nis,
+        ID_Guru_Pendamping: String(payload.guru_id || ""),
+        Tahap: resolvedStage,
+        Tanggal_Kunjungan: tglVal,
+        Sakit: 0,
+        Izin: 0,
+        Alpha: 0,
+        Nilai_PKL_Muncul: "Ya",
+        Nilai_K3LH: k3lh,
+        Nilai_Softskills: softskill,
+        Nilai_Softskill: softskill,
+        Nilai_Hardskills: teknis,
+        Nilai_Kompetensi_Teknis: teknis,
+        Nilai_Alur_Bisnis_Dunia_Kerja: alurBisnis,
+        Nilai_Alur_Bisnis: alurBisnis,
+        Catatan_Kunjungan: "",
+        Nilai_DUDI_Terkumpul: "Ya",
+        Blangko_Sertifikat_Bawa: stageNum >= 5 ? "Ya" : "Belum",
+        Status_Tahap: "Terlaksana"
+      })
+    );
+  }
+  if (!writeReceipt.verified) {
+    throw new MonitoringWorkflowError(
+      502,
+      "Perubahan nilai belum terverifikasi tersimpan di server. Silakan kirim ulang.",
+      "SERVER_VERIFICATION_FAILED"
+    );
+  }
+  let nilaiSynced = false;
+  try {
+    nilaiSynced = await adapter.upsertNilaiDanSertifikat({
+      cleanNis: nis,
+      idPenempatan,
+      idDudi: resolvedDudiId,
+      namaSiswa,
+      jurusan: String(payload.jurusan || ""),
+      kelas: String(payload.kelas || "-"),
+      namaDudi: String(payload.nama_dudi || ""),
+      k3lh,
+      softskill,
+      teknis,
+      alurBisnis,
+      avgScore,
+      tglVal
+    });
+  } catch {
+  }
+  return {
+    success: true,
+    nilaiSynced,
+    message: `Perubahan nilai PKL ${namaSiswa} (${avgScore}) berhasil disimpan ke Cloud Server.`,
+    gradeSummary: {
+      monitoringId: resolvedMonId,
+      k3lh,
+      softskill,
+      teknis,
+      alurBisnis,
+      rataRata: avgScore,
+      predikat,
+      tahapDiinput: resolvedStage,
+      tanggal: tglVal
+    }
+  };
+}
 
 // server/services/monitoringDomainService.ts
 async function syncDudiContactToMasterAndPengajuan(input) {
@@ -6503,6 +9729,10 @@ async function upsertNilaiDanSertifikat(input) {
       nis: cleanNis || pickField(existingRow, "NIS", "nis"),
       ID_DUDI: existingDudiId,
       idDudi: existingDudiId,
+      ...input.statusPenempatan ? {
+        Status_Penempatan: input.statusPenempatan,
+        statusPenempatan: input.statusPenempatan
+      } : {},
       No_Seri_Blangko: pickField(existingRow, "No_Seri_Blangko", "noSeriBlangko"),
       noSeriBlangko: pickField(existingRow, "No_Seri_Blangko", "noSeriBlangko"),
       Status_Blangko: pickField(existingRow, "Status_Blangko", "statusBlangko") || "Tersedia",
@@ -6514,6 +9744,7 @@ async function upsertNilaiDanSertifikat(input) {
     });
     return;
   }
+  const nextPlacementStatus = input.statusPenempatan || "Sedang PKL";
   await writeLiveSheetViaGas("data_plotting", "CREATE", {
     id: idPenempatan,
     ID_Penempatan: idPenempatan,
@@ -6524,8 +9755,8 @@ async function upsertNilaiDanSertifikat(input) {
     idDudi: resolvedDudiId,
     Nama_DUDI: input.namaDudi || "",
     namaDudi: input.namaDudi || "",
-    Status_Penempatan: "Sedang PKL",
-    statusPenempatan: "Sedang PKL",
+    Status_Penempatan: nextPlacementStatus,
+    statusPenempatan: nextPlacementStatus,
     No_Seri_Blangko: "",
     noSeriBlangko: "",
     Status_Blangko: "Tersedia",
@@ -6535,6 +9766,233 @@ async function upsertNilaiDanSertifikat(input) {
     Tgl_Terbit: input.tglTerbit,
     tanggalTerbit: input.tglTerbit
   });
+}
+async function upsertBatchNilaiDanSertifikat(inputs) {
+  if (!Array.isArray(inputs) || inputs.length === 0) return 0;
+  if (inputs.length === 1) {
+    await upsertNilaiDanSertifikat(inputs[0]);
+    return 1;
+  }
+  const needsDudiLookup = inputs.some((item) => !String(item.idDudi || "").trim() && Boolean(item.namaDudi));
+  const [plottingRes, dudiRes] = await Promise.all([
+    fetchLiveSheetViaGas("data_plotting", true).catch(() => ({ rows: [] })),
+    needsDudiLookup ? fetchLiveSheetViaGas("Master_DUDI", false).catch(() => ({ rows: [] })) : Promise.resolve({ rows: [] })
+  ]);
+  const plottingRows = Array.isArray(plottingRes.rows) ? plottingRes.rows : [];
+  const dudiRows = Array.isArray(dudiRes.rows) ? dudiRes.rows : [];
+  const dudiIdByName = /* @__PURE__ */ new Map();
+  for (const d of dudiRows) {
+    const nm = normalizeStr(pickField(d, "Nama_DUDI", "namaDudi"));
+    const id = pickField(d, "ID", "id");
+    if (nm && id && !dudiIdByName.has(nm)) {
+      dudiIdByName.set(nm, id);
+    }
+  }
+  const plottingByNis = /* @__PURE__ */ new Map();
+  const plottingByPlt = /* @__PURE__ */ new Map();
+  for (const row of plottingRows) {
+    const rNis = stripNisSymbols(pickField(row, "NIS", "nis")) || pickField(row, "NIS", "nis");
+    const rPlt = pickField(row, "ID_Penempatan", "idPenempatan", "id");
+    if (rNis && !plottingByNis.has(rNis)) plottingByNis.set(rNis, row);
+    if (rPlt && !plottingByPlt.has(rPlt)) plottingByPlt.set(rPlt, row);
+  }
+  const rowsToUpdate = [];
+  const rowsToCreate = [];
+  for (const input of inputs) {
+    const cleanNis = stripNisSymbols(input.nis) || String(input.nis || "").trim();
+    const idPenempatan = String(input.idPenempatan || `PLT-${cleanNis}`).trim();
+    let resolvedDudiId = String(input.idDudi || "").trim();
+    if (!resolvedDudiId && input.namaDudi) {
+      resolvedDudiId = dudiIdByName.get(normalizeStr(input.namaDudi)) || "";
+    }
+    const existingRow = (idPenempatan ? plottingByPlt.get(idPenempatan) : void 0) || (cleanNis ? plottingByNis.get(cleanNis) : void 0);
+    if (existingRow) {
+      const existingId = pickField(existingRow, "ID_Penempatan", "idPenempatan", "id") || idPenempatan;
+      const existingDudiId = pickField(existingRow, "ID_DUDI", "idDudi") || resolvedDudiId;
+      rowsToUpdate.push({
+        id: existingId,
+        ID_Penempatan: existingId,
+        idPenempatan: existingId,
+        _sheetRowNumber: existingRow._sheetRowNumber,
+        NIS: cleanNis || pickField(existingRow, "NIS", "nis"),
+        nis: cleanNis || pickField(existingRow, "NIS", "nis"),
+        ID_DUDI: existingDudiId,
+        idDudi: existingDudiId,
+        ...input.statusPenempatan ? {
+          Status_Penempatan: input.statusPenempatan,
+          statusPenempatan: input.statusPenempatan
+        } : {},
+        No_Seri_Blangko: pickField(existingRow, "No_Seri_Blangko", "noSeriBlangko"),
+        noSeriBlangko: pickField(existingRow, "No_Seri_Blangko", "noSeriBlangko"),
+        Status_Blangko: pickField(existingRow, "Status_Blangko", "statusBlangko") || "Tersedia",
+        statusBlangko: pickField(existingRow, "Status_Blangko", "statusBlangko") || "Tersedia",
+        Status_Raport: "Siap Cetak",
+        statusRaport: "Siap Cetak",
+        Tgl_Terbit: pickField(existingRow, "Tgl_Terbit", "tanggalTerbit") || input.tglTerbit,
+        tanggalTerbit: pickField(existingRow, "Tgl_Terbit", "tanggalTerbit") || input.tglTerbit
+      });
+    } else {
+      const nextPlacementStatus = input.statusPenempatan || "Sedang PKL";
+      rowsToCreate.push({
+        id: idPenempatan,
+        ID_Penempatan: idPenempatan,
+        idPenempatan,
+        NIS: cleanNis,
+        nis: cleanNis,
+        ID_DUDI: resolvedDudiId,
+        idDudi: resolvedDudiId,
+        Nama_DUDI: input.namaDudi || "",
+        namaDudi: input.namaDudi || "",
+        Status_Penempatan: nextPlacementStatus,
+        statusPenempatan: nextPlacementStatus,
+        No_Seri_Blangko: "",
+        noSeriBlangko: "",
+        Status_Blangko: "Tersedia",
+        statusBlangko: "Tersedia",
+        Status_Raport: "Siap Cetak",
+        statusRaport: "Siap Cetak",
+        Tgl_Terbit: input.tglTerbit,
+        tanggalTerbit: input.tglTerbit
+      });
+    }
+  }
+  if (rowsToUpdate.length === 1) {
+    await writeLiveSheetViaGas("data_plotting", "UPDATE", rowsToUpdate[0]);
+  } else if (rowsToUpdate.length > 1) {
+    await writeLiveSheetViaGas("data_plotting", "BULK_UPDATE", {
+      ids: rowsToUpdate.map((r) => r.id),
+      updatedRows: rowsToUpdate
+    });
+  }
+  if (rowsToCreate.length === 1) {
+    await writeLiveSheetViaGas("data_plotting", "CREATE", rowsToCreate[0]);
+  } else if (rowsToCreate.length > 1) {
+    await writeLiveSheetViaGas("data_plotting", "IMPORT", rowsToCreate);
+  }
+  const cfg = await getFirestoreWorkspaceConfig().catch(() => null);
+  if (cfg?.spreadsheetId) {
+    invalidateSheetCacheEntry(cfg.spreadsheetId, "data_plotting");
+  }
+  return inputs.length;
+}
+var CLOSED_PLACEMENT_STATUSES = /* @__PURE__ */ new Set([
+  "dibatalkan",
+  "batal",
+  "pindah dudi",
+  "selesai pkl"
+]);
+async function syncStudentsCompletedPklStatus(params) {
+  const targetNisSet = new Set(
+    (params.nisList || []).map((n) => stripNisSymbols(n) || String(n || "").trim()).filter(Boolean)
+  );
+  const targetPltSet = new Set(
+    (params.placementIds || []).map((id) => String(id || "").trim()).filter(Boolean)
+  );
+  if (targetNisSet.size === 0 && targetPltSet.size === 0) return 0;
+  const [plottingRes, siswaPrimaryRes] = await Promise.all([
+    fetchLiveSheetViaGas("data_plotting", true).catch(() => ({ rows: [] })),
+    fetchLiveSheetViaGas("Master_Siswa_XI", true).catch(() => ({ rows: [] }))
+  ]);
+  let siswaSheetName = "Master_Siswa_XI";
+  let siswaRows = Array.isArray(siswaPrimaryRes.rows) ? siswaPrimaryRes.rows : [];
+  if (siswaRows.length === 0) {
+    const siswaFallback = await fetchLiveSheetViaGas("Master_Siswa", true).catch(() => ({
+      rows: []
+    }));
+    if (Array.isArray(siswaFallback.rows) && siswaFallback.rows.length > 0) {
+      siswaSheetName = "Master_Siswa";
+      siswaRows = siswaFallback.rows;
+    }
+  }
+  const plottingRows = Array.isArray(plottingRes.rows) ? plottingRes.rows : [];
+  const plottingUpdates = [];
+  const updatedPlacementKeys = /* @__PURE__ */ new Set();
+  const completedPlacementNis = /* @__PURE__ */ new Set();
+  for (const row of plottingRows) {
+    const rowPlt = pickField(row, "ID_Penempatan", "idPenempatan", "id");
+    const rowNis = stripNisSymbols(pickField(row, "NIS", "nis")) || pickField(row, "NIS", "nis");
+    const rowStatus = normalizeStr(pickField(row, "Status_Penempatan", "statusPenempatan"));
+    const isCancelledOrMoved = rowStatus === "dibatalkan" || rowStatus === "batal" || rowStatus === "pindah dudi";
+    if (isCancelledOrMoved) continue;
+    const matchedByPlt = Boolean(rowPlt && targetPltSet.has(rowPlt));
+    const matchedByNis = Boolean(rowNis && targetNisSet.has(rowNis));
+    if (!matchedByPlt && !matchedByNis) continue;
+    if (rowNis) completedPlacementNis.add(rowNis);
+    if (rowStatus !== "selesai pkl" && rowPlt) {
+      updatedPlacementKeys.add(rowPlt);
+      plottingUpdates.push({
+        id: rowPlt,
+        ID_Penempatan: rowPlt,
+        idPenempatan: rowPlt,
+        _sheetRowNumber: row._sheetRowNumber,
+        Status_Penempatan: "Selesai PKL",
+        statusPenempatan: "Selesai PKL"
+      });
+    }
+  }
+  const activeOtherPlacementNis = /* @__PURE__ */ new Set();
+  for (const row of plottingRows) {
+    const rowPlt = pickField(row, "ID_Penempatan", "idPenempatan", "id");
+    if (rowPlt && updatedPlacementKeys.has(rowPlt)) continue;
+    const rowNis = stripNisSymbols(pickField(row, "NIS", "nis")) || pickField(row, "NIS", "nis");
+    if (!rowNis) continue;
+    const rowStatus = normalizeStr(pickField(row, "Status_Penempatan", "statusPenempatan"));
+    if (!CLOSED_PLACEMENT_STATUSES.has(rowStatus)) {
+      activeOtherPlacementNis.add(rowNis);
+    }
+  }
+  const siswaUpdates = [];
+  const transitionedNis = /* @__PURE__ */ new Set();
+  for (const s of siswaRows) {
+    const sId = pickField(s, "ID", "id", "NIS", "nis");
+    if (!sId) continue;
+    const sNis = stripNisSymbols(pickField(s, "NIS", "nis")) || pickField(s, "NIS", "nis");
+    if (!sNis || !targetNisSet.has(sNis)) continue;
+    if (activeOtherPlacementNis.has(sNis)) continue;
+    const currStatus = normalizeStr(pickField(s, "Status_PKL", "statusPKL"));
+    if (currStatus !== "selesai pkl") {
+      siswaUpdates.push({
+        id: sId,
+        ID: sId,
+        _sheetRowNumber: s._sheetRowNumber,
+        Status_PKL: "Selesai PKL",
+        statusPKL: "Selesai PKL"
+      });
+      transitionedNis.add(sNis);
+    }
+  }
+  for (const u of plottingUpdates) {
+    const n = targetNisSet.has(u.NIS || "") ? u.NIS : "";
+    if (n) transitionedNis.add(n);
+  }
+  completedPlacementNis.forEach((n) => {
+    if (updatedPlacementKeys.size > 0 && !activeOtherPlacementNis.has(n)) {
+      transitionedNis.add(n);
+    }
+  });
+  if (plottingUpdates.length === 1) {
+    await writeLiveSheetViaGas("data_plotting", "UPDATE", plottingUpdates[0]);
+  } else if (plottingUpdates.length > 1) {
+    await writeLiveSheetViaGas("data_plotting", "BULK_UPDATE", {
+      ids: plottingUpdates.map((r) => r.id),
+      updatedRows: plottingUpdates
+    });
+  }
+  if (siswaUpdates.length === 1) {
+    await writeLiveSheetViaGas(siswaSheetName, "UPDATE", siswaUpdates[0]);
+  } else if (siswaUpdates.length > 1) {
+    await writeLiveSheetViaGas(siswaSheetName, "BULK_UPDATE", {
+      ids: siswaUpdates.map((r) => r.id),
+      updatedRows: siswaUpdates
+    });
+  }
+  const cfg = await getFirestoreWorkspaceConfig().catch(() => null);
+  if (cfg?.spreadsheetId) {
+    invalidateSheetCacheEntry(cfg.spreadsheetId, "data_plotting");
+    invalidateSheetCacheEntry(cfg.spreadsheetId, "Master_Siswa_XI");
+    invalidateSheetCacheEntry(cfg.spreadsheetId, "Master_Siswa");
+  }
+  return Math.max(transitionedNis.size, siswaUpdates.length, plottingUpdates.length);
 }
 function mapRawIssuedLetterRow(row, idx) {
   const idTerbit = pickField(row, "ID_Terbit", "idTerbit", "id") || `TRB-ROW-${Number(row?._sheetRowNumber || idx + 2)}`;
@@ -6718,216 +10176,106 @@ async function revokeIssuedLetter(params) {
   return { revoked: true, idTerbit: lastIdTerbit || void 0 };
 }
 
-// server/routes/public/publicTeacherMonitoringRoutes.ts
-function constantTimeMatch(a, b) {
-  const hashA = crypto4.createHash("sha256").update(a, "utf8").digest();
-  const hashB = crypto4.createHash("sha256").update(b, "utf8").digest();
-  return crypto4.timingSafeEqual(hashA, hashB);
+// server/routes/public/teacherSubmissionRoutes.ts
+function createServerMonitoringWorkflowAdapter() {
+  return {
+    getStageControl: async () => {
+      const wsConfig = await getFirestoreWorkspaceConfig(false);
+      return normalizeServerMonitoringStageControl(wsConfig.monitoringStageControl);
+    },
+    fetchBatchSheets: async (sheets, freshSheets) => {
+      const { sheets: result } = await fetchBatchSheetsViaGas(
+        sheets,
+        new Set(freshSheets),
+        true
+      ).catch(() => ({ sheets: {} }));
+      return result;
+    },
+    fetchLiveSheet: async (sheetName, forceRefresh = false) => {
+      const res = await fetchLiveSheetViaGas(sheetName, forceRefresh).catch(() => ({
+        rows: []
+      }));
+      return res.rows;
+    },
+    writeSingleMonitoring: async (action, row) => writeLiveSheetViaGas("Monitoring_5_Tahap", action, row),
+    writeMonitoringBatch: async ({ rowsToCreate, rowsToUpdate }) => {
+      let lastReceipt = { verified: false };
+      if (rowsToUpdate.length > 0) {
+        lastReceipt = await writeLiveSheetViaGas("Monitoring_5_Tahap", "BULK_UPDATE", {
+          ids: rowsToUpdate.map((r) => r.id),
+          updatedRows: rowsToUpdate
+        });
+      }
+      if (rowsToCreate.length > 0) {
+        lastReceipt = await writeLiveSheetViaGas("Monitoring_5_Tahap", "IMPORT", rowsToCreate);
+      }
+      return { lastReceipt, receiptByIndex: {} };
+    },
+    syncDudiContact: async (input) => syncDudiContactToMasterAndPengajuan({
+      dudiId: input.dudiId,
+      namaDudi: input.namaDudi,
+      alamatDudi: input.alamatDudi,
+      namaPemimpin: input.pemimpin,
+      namaPic: input.pic,
+      noTelpDudi: input.telp,
+      hariKerja: input.hariKerja,
+      jamKerja: input.jamKerja,
+      createIfMissing: true,
+      overwriteExisting: true
+    }),
+    upsertNilaiDanSertifikat: async (input) => {
+      await upsertNilaiDanSertifikat({
+        nis: input.cleanNis,
+        idPenempatan: input.idPenempatan,
+        idDudi: input.idDudi,
+        namaSiswa: input.namaSiswa,
+        jurusan: input.jurusan,
+        kelas: input.kelas,
+        namaDudi: input.namaDudi,
+        k3lh: input.k3lh,
+        softskill: input.softskill,
+        teknis: input.teknis,
+        alurBisnis: input.alurBisnis,
+        avgScore: input.avgScore,
+        tglTerbit: input.tglVal,
+        ...input.statusPenempatan ? { statusPenempatan: input.statusPenempatan } : {}
+      });
+      return true;
+    },
+    upsertBatchNilaiDanSertifikat: async (inputs) => upsertBatchNilaiDanSertifikat(
+      inputs.map((input) => ({
+        nis: input.cleanNis,
+        idPenempatan: input.idPenempatan,
+        idDudi: input.idDudi,
+        namaSiswa: input.namaSiswa,
+        jurusan: input.jurusan,
+        kelas: input.kelas,
+        namaDudi: input.namaDudi,
+        k3lh: input.k3lh,
+        softskill: input.softskill,
+        teknis: input.teknis,
+        alurBisnis: input.alurBisnis,
+        avgScore: input.avgScore,
+        tglTerbit: input.tglVal,
+        ...input.statusPenempatan ? { statusPenempatan: input.statusPenempatan } : {}
+      }))
+    ),
+    syncStudentsCompletedPklStatus,
+    runSideEffectsConcurrently: true
+  };
 }
-function registerPublicTeacherMonitoringRoutes(app2) {
-  app2.get("/api/public/petugas-list", async (req, res) => {
-    try {
-      const fresh = String(req.query.fresh || "") === "1";
-      const { rows, config } = await fetchLiveSheetViaGas("Master_Guru_Pendamping", fresh);
-      const mapped = mapPublicPetugasRows(rows);
-      if (!isServerlessRuntime) {
-        void fetchBatchSheetsViaGas(
-          ["data_plotting", "Master_DUDI"],
-          /* @__PURE__ */ new Set(["data_plotting", "Master_DUDI"])
-        ).catch(() => {
-        });
-      }
-      const etag = computeWeakEtag({ s: config.spreadsheetId, y: config.activeYear, k: "public_petugas", mapped });
-      res.setHeader("ETag", etag);
-      setPublicSwrCacheHeaders(res, fresh, 15, 60);
-      if (!fresh && isEtagMatched(req, etag)) {
-        return res.status(304).end();
-      }
-      res.json({ success: true, total: mapped.length, etag, data: mapped });
-    } catch (err) {
-      handlePortalError(res, err);
-    }
-  });
-  app2.get("/api/public/monitoring-stage-config", async (req, res) => {
-    try {
-      const fresh = String(req.query.fresh || "") === "1";
-      const config = await getFirestoreWorkspaceConfig(fresh);
-      res.setHeader("Cache-Control", "no-store");
-      res.json({
-        success: true,
-        data: normalizeServerMonitoringStageControl(config.monitoringStageControl)
-      });
-    } catch (err) {
-      handlePortalError(res, err);
-    }
-  });
-  app2.post("/api/public/verify-petugas-pin", async (req, res) => {
-    try {
-      const { petugas_id, nama_petugas, pin } = req.body || {};
-      const enteredPin = String(pin || "").trim();
-      if (!enteredPin) {
-        return res.status(400).json({ success: false, message: "Password Petugas wajib diisi." });
-      }
-      const { rows } = await fetchLiveSheetViaGas("Master_Guru_Pendamping");
-      const teacher = rows.find((g) => {
-        const id = pickField(g, "ID", "ID_Guru", "idGuru", "id");
-        const nama = pickField(g, "Nama_Lengkap", "Nama_Guru", "namaGuru", "nama", "Nama");
-        return petugas_id && id === String(petugas_id).trim() || nama_petugas && normalizeStr(nama) === normalizeStr(nama_petugas);
-      });
-      if (!teacher) {
-        return res.status(404).json({
-          success: false,
-          code: "PETUGAS_NOT_FOUND",
-          message: "Data petugas tidak ditemukan di Database Cloud Server."
-        });
-      }
-      const explicitPin = pickField(teacher, "PIN", "pin", "Pin", "Password", "password");
-      const nipDigits = pickField(teacher, "NIP", "nip").replace(/\D/g, "");
-      const waDigits = pickField(teacher, "Kontak_WA", "kontakWA", "kontakWa", "No_WA", "noWa", "No_HP").replace(/\D/g, "");
-      const validPins = [];
-      if (explicitPin) validPins.push(explicitPin);
-      if (nipDigits.length >= 4) validPins.push(nipDigits.slice(-4));
-      if (waDigits.length >= 4) validPins.push(waDigits.slice(-4));
-      if (validPins.length === 0) {
-        return res.status(400).json({
-          success: false,
-          message: "Petugas belum memiliki password atau No. WhatsApp terdaftar di Cloud Server untuk verifikasi."
-        });
-      }
-      const pinMatched = validPins.some((candidate) => constantTimeMatch(candidate, enteredPin));
-      if (!pinMatched) {
-        return res.status(401).json({
-          success: false,
-          message: "Password Petugas tidak cocok. Gunakan password atau 4 digit terakhir NIP / No. WhatsApp terdaftar."
-        });
-      }
-      const resolvedName = pickField(teacher, "Nama_Lengkap", "Nama_Guru", "namaGuru", "nama", "Nama");
-      return res.json({
-        success: true,
-        message: `Identitas ${resolvedName} terverifikasi.`,
-        sessionToken: `pin_auth_${Date.now()}_${crypto4.randomBytes(8).toString("hex")}`,
-        verifiedPetugas: {
-          id: pickField(teacher, "ID", "ID_Guru", "idGuru", "id") || petugas_id,
-          nama: resolvedName,
-          nip: pickField(teacher, "NIP", "nip") || "-",
-          verifiedAt: (/* @__PURE__ */ new Date()).toISOString()
-        }
-      });
-    } catch (err) {
-      handlePortalError(res, err);
-    }
-  });
-  app2.get("/api/public/petugas-dudi", async (req, res) => {
-    try {
-      const petugasNama = String(req.query.petugasNama || "").trim();
-      const petugasId = String(req.query.petugasId || "").trim();
-      if (!petugasNama && !petugasId) {
-        return res.status(400).json({ success: false, message: "Parameter petugasNama atau petugasId wajib diisi." });
-      }
-      const { sheets } = await fetchBatchSheetsViaGas(
-        ["data_plotting", "Master_DUDI", "Data_Pengajuan_PKL"],
-        /* @__PURE__ */ new Set(["data_plotting", "Data_Pengajuan_PKL"])
-      );
-      const result = aggregatePetugasDudiGroups({
-        petugasNama,
-        petugasId,
-        plottingRows: sheets["data_plotting"] || [],
-        dudiRows: sheets["Master_DUDI"] || [],
-        pengajuanRows: sheets["Data_Pengajuan_PKL"] || []
-      });
-      const etag = computeWeakEtag({ k: "petugas_dudi", petugasNama, petugasId, result });
-      res.setHeader("ETag", etag);
-      setPublicSwrCacheHeaders(res, String(req.query.fresh || "") === "1", 15, 60);
-      if (isEtagMatched(req, etag)) {
-        return res.status(304).end();
-      }
-      res.json({ success: true, total: result.length, etag, data: result });
-    } catch (err) {
-      handlePortalError(res, err);
-    }
-  });
-  app2.get("/api/public/dudi-students", async (req, res) => {
-    try {
-      const dudiNama = String(req.query.dudiNama || "").trim();
-      const dudiId = String(req.query.dudiId || "").trim();
-      const petugasNama = String(req.query.petugasNama || "").trim();
-      const petugasId = String(req.query.petugasId || "").trim();
-      if (!dudiNama && !dudiId) {
-        return res.status(400).json({ success: false, message: "Parameter dudiNama atau dudiId wajib diisi." });
-      }
-      const { sheets } = await fetchBatchSheetsViaGas(
-        [
-          "Master_DUDI",
-          "Master_Jurusan",
-          "data_plotting",
-          "Data_Pengajuan_PKL",
-          "Master_Siswa_XI",
-          "Monitoring_5_Tahap",
-          "Log_Penerbitan_Surat"
-        ],
-        /* @__PURE__ */ new Set([
-          "data_plotting",
-          "Data_Pengajuan_PKL",
-          "Master_Siswa_XI",
-          "Monitoring_5_Tahap",
-          "Log_Penerbitan_Surat"
-        ])
-      );
-      let siswaRows = sheets["Master_Siswa_XI"] || [];
-      if (siswaRows.length === 0) {
-        const fallbackSiswa = await fetchMasterSiswaRows().catch(() => ({ rows: [] }));
-        siswaRows = fallbackSiswa.rows;
-      }
-      const wsConfig = await getFirestoreWorkspaceConfig(String(req.query.fresh || "") === "1");
-      const stageControl = normalizeServerMonitoringStageControl(wsConfig.monitoringStageControl);
-      const { issuedStages, issuedStageDetails } = resolveIssuedStagesForDudi(
-        sheets["Log_Penerbitan_Surat"] || [],
-        dudiId,
-        dudiNama
-      );
-      const plottingRows = sheets["data_plotting"] || [];
-      const result = buildDudiStudentsWithSummary({
-        dudiNama,
-        dudiId,
-        petugasNama,
-        petugasId,
-        dudiRows: sheets["Master_DUDI"] || [],
-        plottingRows,
-        pengajuanRows: sheets["Data_Pengajuan_PKL"] || [],
-        siswaRows,
-        monitoringRows: sheets["Monitoring_5_Tahap"] || [],
-        nilaiRows: plottingRows,
-        jurusanRows: sheets["Master_Jurusan"] || [],
-        stageControl,
-        issuedStages
-      });
-      const etag = computeWeakEtag({
-        k: "dudi_students",
-        dudiNama,
-        dudiId,
-        petugasNama,
-        stageControl,
-        issuedStages,
-        result
-      });
-      res.setHeader("ETag", etag);
-      setPublicSwrCacheHeaders(res, String(req.query.fresh || "") === "1", 10, 45);
-      if (String(req.query.fresh || "") !== "1" && isEtagMatched(req, etag)) {
-        return res.status(304).end();
-      }
-      res.json({
-        success: true,
-        total: result.length,
-        stageControl,
-        issuedStages,
-        issuedStageDetails,
-        etag,
-        data: result
-      });
-    } catch (err) {
-      handlePortalError(res, err);
-    }
-  });
+function handleSubmissionError(res, err) {
+  if (err instanceof MonitoringWorkflowError) {
+    res.status(err.statusCode).json({
+      success: false,
+      ...err.code ? { code: err.code } : {},
+      message: err.message
+    });
+    return;
+  }
+  handlePortalError(res, err);
+}
+function registerTeacherSubmissionRoutes(app2) {
   app2.post("/api/public/update-dudi-contact", async (req, res) => {
     try {
       const payload = req.body || {};
@@ -6940,13 +10288,22 @@ function registerPublicTeacherMonitoringRoutes(app2) {
       const inputJamKerja = String(payload.jam_kerja || "").trim();
       const inputTelpDigits = inputTelpDudi.replace(/\D/g, "");
       const spellingConfirmed = payload.spelling_confirmed === true;
+      const picOnly = payload.pic_only === true;
       if (!targetDudiId && !targetDudiNama) {
         return res.status(400).json({
           success: false,
           message: "Identitas DUDI wajib disertakan."
         });
       }
-      if (!inputPemimpin || inputPemimpin === "-" || !inputPic || inputPic === "-" || inputTelpDigits.length < 7) {
+      if (picOnly) {
+        if (!inputPic || inputPic === "-") {
+          return res.status(400).json({
+            success: false,
+            code: "DUDI_CONTACT_REQUIRED",
+            message: "Nama Pembimbing / Instruktur DUDI wajib diisi."
+          });
+        }
+      } else if (!inputPemimpin || inputPemimpin === "-" || !inputPic || inputPic === "-" || inputTelpDigits.length < 7) {
         return res.status(400).json({
           success: false,
           code: "DUDI_CONTACT_REQUIRED",
@@ -6964,17 +10321,17 @@ function registerPublicTeacherMonitoringRoutes(app2) {
         dudiId: targetDudiId,
         namaDudi: targetDudiNama,
         alamatDudi: payload.alamat_dudi,
-        namaPemimpin: inputPemimpin,
+        namaPemimpin: picOnly ? inputPemimpin === "-" ? "" : inputPemimpin : inputPemimpin,
         namaPic: inputPic,
-        noTelpDudi: inputTelpDudi,
+        noTelpDudi: picOnly ? inputTelpDudi : inputTelpDudi,
         hariKerja: inputHariKerja || void 0,
         jamKerja: inputJamKerja || void 0,
-        createIfMissing: true,
+        createIfMissing: !picOnly,
         overwriteExisting: true
       });
       res.json({
         success: true,
-        message: "Data kontak & pimpinan DUDI berhasil dikonfirmasi dan disimpan.",
+        message: picOnly ? "Nama DUDI & Pembimbing DUDI berhasil dikonfirmasi dan disimpan." : "Data kontak & pimpinan DUDI berhasil dikonfirmasi dan disimpan.",
         dudiContact: {
           namaPemimpin: inputPemimpin,
           pic: inputPic,
@@ -6989,766 +10346,54 @@ function registerPublicTeacherMonitoringRoutes(app2) {
   });
   app2.post("/api/public/submit-monitoring", async (req, res) => {
     try {
-      const payload = req.body || {};
-      if (!payload.nis || !payload.nama_siswa || !payload.tahap_monitoring) {
-        return res.status(400).json({
-          success: false,
-          message: "NIS, Nama Siswa, dan Tahap Monitoring wajib diisi."
-        });
-      }
-      const cleanNis = stripNisSymbols(payload.nis) || String(payload.nis).trim();
-      const inputIdPenempatan = String(payload.id_penempatan || "").trim();
-      let existingMonId = String(payload.existing_monitoring_id || "").trim();
-      const tglVal = normalizeToIsoDate(payload.tanggal) || getTodayWibIsoDate();
-      const bukuLaporan = String(payload.buku_laporan || "").trim().toUpperCase();
-      const aktivitasDp = String(payload.aktivitas_dp || "").trim();
-      const aktivitasMt = String(payload.aktivitas_mt || "").trim();
-      const aktivitasKrt = String(payload.aktivitas_krt || "").trim();
-      const kompetensiArr = parseKompetensiList(payload.kompetensi_siswa);
-      const kompetensiSerialized = serializeKompetensiList(kompetensiArr);
-      const kondisiCheck = parseKondisiBengkel(payload.kondisi_bengkel);
-      const kondisiSerialized = serializeKondisiBengkel(kondisiCheck);
-      const ttdSiswaRaw = String(payload.ttd_siswa || "").trim();
-      const safeTtdSiswa = ttdSiswaRaw.startsWith("svgpath:") ? ttdSiswaRaw : "";
-      const cleanUserNote = stripStructuredTagsFromNote(payload.catatan_perkembangan);
-      const f0701Tag = serializeFormat0701Tag({
-        bukuLaporan,
-        dp: aktivitasDp,
-        mt: aktivitasMt,
-        krt: aktivitasKrt,
-        kompetensiList: kompetensiArr,
-        kondisiBengkel: kondisiCheck
-      });
-      const noteCombined = [cleanUserNote, f0701Tag].filter(Boolean).join(" ").trim();
-      const stageStr = String(payload.tahap_monitoring);
-      const stageNum = extractStageNumber(stageStr);
-      if (stageNum < 1 || stageNum > 8) {
-        return res.status(400).json({
-          success: false,
-          message: "Tahap Monitoring tidak valid (harus Tahap 1 sampai Tahap 8)."
-        });
-      }
-      const wsConfig = await getFirestoreWorkspaceConfig(false);
-      const stageControl = normalizeServerMonitoringStageControl(wsConfig.monitoringStageControl);
-      const hasPerJurusan = Boolean(
-        stageControl.perJurusan && Object.keys(stageControl.perJurusan).length > 0
+      const result = await executeSubmitMonitoringWorkflow(
+        req.body || {},
+        createServerMonitoringWorkflowAdapter()
       );
-      const sheetsToFetch = [
-        ...stageControl.requireIssuedLetter !== false ? ["Log_Penerbitan_Surat"] : [],
-        ...hasPerJurusan ? ["Master_Jurusan"] : [],
-        "Monitoring_5_Tahap"
-      ];
-      const { sheets: precheckSheets } = await fetchBatchSheetsViaGas(
-        sheetsToFetch,
-        /* @__PURE__ */ new Set(["Log_Penerbitan_Surat", "Monitoring_5_Tahap"]),
-        true
-      ).catch(() => ({ sheets: {} }));
-      const jurusanCatalog = (precheckSheets["Master_Jurusan"] || []).map((j) => ({
-        id: pickField(j, "ID", "id"),
-        kode: pickField(j, "Kode_Jurusan", "Kode", "kode", "kodeJurusan"),
-        nama: pickField(j, "Nama_Jurusan", "Nama", "nama", "namaJurusan"),
-        namaKakomli: "",
-        kontakWA: "",
-        kuotaSiswa: 0,
-        totalTerdaftar: 0
-      }));
-      const studentPolicy = resolveMonitoringStagePolicy(
-        stageControl,
-        String(payload.jurusan || ""),
-        jurusanCatalog
-      );
-      if (!studentPolicy.enabledStages.includes(stageNum)) {
-        return res.status(403).json({
-          success: false,
-          code: "STAGE_DISABLED_FOR_JURUSAN",
-          message: `${stageStr} tidak termasuk tahapan monitoring aktif untuk jurusan ${studentPolicy.jurusanCode || String(payload.jurusan || "ini")}.`
-        });
-      }
-      if (!studentPolicy.unlockedStages.includes(stageNum)) {
-        return res.status(403).json({
-          success: false,
-          code: "STAGE_GLOBALLY_LOCKED",
-          message: stageControl.lockedReason ? `${stageStr} sedang dikunci oleh SuperAdmin (${stageControl.lockedReason}).` : `${stageStr} sedang dikunci sementara oleh SuperAdmin. Riwayat yang sudah tersimpan hanya dapat dilihat (Read-Only).`
-        });
-      }
-      if (stageControl.requireIssuedLetter !== false) {
-        const { issuedStages } = resolveIssuedStagesForDudi(
-          precheckSheets["Log_Penerbitan_Surat"] || [],
-          String(payload.dudi_id || ""),
-          String(payload.nama_dudi || "")
-        );
-        if (!issuedStages.includes(stageNum)) {
-          return res.status(403).json({
-            success: false,
-            code: "LETTER_NOT_ISSUED",
-            message: `Surat ${stageStr} untuk DUDI "${String(payload.nama_dudi || "ini").trim()}" belum diterbitkan Admin Hubin di Pusat Dokumen. Harap konfirmasi penerbitan surat terlebih dahulu.`
-          });
-        }
-      }
-      const monRes = { rows: precheckSheets["Monitoring_5_Tahap"] || [] };
-      const prevEnabledStage = getPreviousEnabledStage(studentPolicy.enabledStages, stageNum);
-      if (studentPolicy.requireSequential && prevEnabledStage !== null) {
-        const summary = buildStudentMonitoringSummary(
-          {
-            nis: cleanNis,
-            nama: String(payload.nama_siswa || ""),
-            idPenempatan: inputIdPenempatan,
-            dudi_name: String(payload.nama_dudi || "")
-          },
-          monRes.rows,
-          []
-        );
-        if (!summary.completedStages.includes(prevEnabledStage)) {
-          const prevStageLabel = getStageValueByNumber(prevEnabledStage);
-          return res.status(400).json({
-            success: false,
-            code: "STAGE_LOCKED",
-            message: `${stageStr} masih terkunci. Harap isi dan simpan ${prevStageLabel} untuk ${payload.nama_siswa} terlebih dahulu.`
-          });
-        }
-      }
-      const matchedExistingRow = monRes.rows.find((r) => {
-        const rMonId = pickField(r, "ID_Monitoring", "idMonitoring", "id");
-        if (existingMonId && rMonId === existingMonId) return true;
-        const rStage = extractStageNumber(pickField(r, "Tahap", "tahap"));
-        if (rStage !== stageNum) return false;
-        const rNisRaw = pickField(r, "NIS", "nis");
-        const rNisDigits = stripNisSymbols(rNisRaw) || rNisRaw;
-        const rPlt = pickField(r, "ID_Penempatan", "idPenempatan");
-        return Boolean(
-          cleanNis && rNisDigits === cleanNis || inputIdPenempatan && rPlt === inputIdPenempatan
-        );
-      });
-      if (matchedExistingRow) {
-        existingMonId = pickField(matchedExistingRow, "ID_Monitoring", "idMonitoring", "id") || existingMonId;
-      }
-      const isUpdate = Boolean(existingMonId);
-      const idMonitoring = existingMonId || `MON-${Date.now()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
-      const inputPemimpin = String(payload.nama_pemimpin || "").trim();
-      const inputPic = String(payload.nama_pic || "").trim();
-      const inputTelpDudi = String(payload.no_telp_dudi || "").trim();
-      const inputHariKerja = String(payload.hari_kerja || "").trim();
-      const inputJamKerja = String(payload.jam_kerja || "").trim();
-      const inputTelpDigits = inputTelpDudi.replace(/\D/g, "");
-      if (stageNum === 1 || payload.dudi_contact_submitted) {
-        if (!inputPemimpin || inputPemimpin === "-" || !inputPic || inputPic === "-" || inputTelpDigits.length < 7) {
-          return res.status(400).json({
-            success: false,
-            code: "DUDI_CONTACT_REQUIRED",
-            message: "Nama Pemimpin DUDI, Nama PIC/Pendamping, dan No. Telp/WhatsApp DUDI wajib diisi lengkap."
-          });
-        }
-        if (payload.dudi_contact_submitted && payload.spelling_confirmed !== true) {
-          return res.status(400).json({
-            success: false,
-            code: "SPELLING_CONFIRMATION_REQUIRED",
-            message: "Harap centang konfirmasi kebenaran data dan ejaan sebelum menyimpan."
-          });
-        }
-      }
-      const sakit = Math.max(0, Math.round(Number(payload.sakit ?? 0) || 0));
-      const izin = Math.max(0, Math.round(Number(payload.izin ?? 0) || 0));
-      const alpha = Math.max(0, Math.round(Number(payload.alpha ?? 0) || 0));
-      const nilaiMuncul = Boolean(payload.nilai_pkl_muncul);
-      let k3lh = 0;
-      let softskill = 0;
-      let teknis = 0;
-      let alurBisnis = 0;
-      let avgScore = 0;
-      if (nilaiMuncul) {
-        k3lh = Math.min(100, Math.max(0, Number(payload.nilai_k3lh ?? 0) || 0));
-        softskill = Math.min(100, Math.max(0, Number(payload.nilai_softskill ?? 0) || 0));
-        teknis = Math.min(100, Math.max(0, Number(payload.nilai_kompetensi_teknis ?? 0) || 0));
-        alurBisnis = Math.min(100, Math.max(0, Number(payload.nilai_alur_bisnis ?? 0) || 0));
-        avgScore = calculateEqualWeightedAverage(k3lh, softskill, teknis, alurBisnis);
-      }
-      let resolvedDudiId = String(payload.dudi_id || "").trim();
-      if (!resolvedDudiId && payload.nama_dudi) {
-        const dudiRes = await fetchLiveSheetViaGas("Master_DUDI", false).catch(() => ({ rows: [] }));
-        const targetDudiNorm = normalizeStr(payload.nama_dudi);
-        const matchedDudi = dudiRes.rows.find(
-          (d) => normalizeStr(pickField(d, "Nama_DUDI", "namaDudi")) === targetDudiNorm
-        );
-        if (matchedDudi) {
-          resolvedDudiId = pickField(matchedDudi, "ID", "id");
-        }
-      }
-      const sheetRow = {
-        id: idMonitoring,
-        ID_Monitoring: idMonitoring,
-        idMonitoring,
-        ID_Penempatan: String(payload.id_penempatan || `PLT-${cleanNis}`),
-        idPenempatan: String(payload.id_penempatan || `PLT-${cleanNis}`),
-        ID_DUDI: resolvedDudiId,
-        idDudi: resolvedDudiId,
-        DUDI_Tujuan: String(payload.nama_dudi || ""),
-        dudiTujuan: String(payload.nama_dudi || ""),
-        Alamat_DUDI: String(payload.alamat_dudi || ""),
-        alamatDudi: String(payload.alamat_dudi || ""),
-        NIS: cleanNis,
-        nis: cleanNis,
-        Nama_Siswa: String(payload.nama_siswa || ""),
-        namaSiswa: String(payload.nama_siswa || ""),
-        Jurusan: String(payload.jurusan || ""),
-        jurusan: String(payload.jurusan || ""),
-        ID_Guru_Pendamping: String(payload.guru_id || ""),
-        idGuruPendamping: String(payload.guru_id || ""),
-        Guru_Pendamping: String(payload.guru_pembimbing || ""),
-        guruPendamping: String(payload.guru_pembimbing || ""),
-        Tahap: stageStr,
-        tahap: stageStr,
-        Tanggal_Kunjungan: tglVal,
-        tanggalKunjungan: tglVal,
-        Sakit: sakit,
-        sakit,
-        Izin: izin,
-        izin,
-        Alpha: alpha,
-        alpha,
-        Nilai_PKL_Muncul: nilaiMuncul ? "Ya" : "Belum",
-        nilaiPklMuncul: nilaiMuncul,
-        Nilai_K3LH: nilaiMuncul ? k3lh : "",
-        nilaiK3lh: nilaiMuncul ? k3lh : "",
-        Nilai_Softskills: nilaiMuncul ? softskill : "",
-        Nilai_Softskill: nilaiMuncul ? softskill : "",
-        nilaiSoftskill: nilaiMuncul ? softskill : "",
-        Nilai_Hardskills: nilaiMuncul ? teknis : "",
-        Nilai_Kompetensi_Teknis: nilaiMuncul ? teknis : "",
-        nilaiKompetensiTeknis: nilaiMuncul ? teknis : "",
-        Nilai_Alur_Bisnis_Dunia_Kerja: nilaiMuncul ? alurBisnis : "",
-        Nilai_Alur_Bisnis: nilaiMuncul ? alurBisnis : "",
-        nilaiAlurBisnis: nilaiMuncul ? alurBisnis : "",
-        Nilai_rata_rata: nilaiMuncul ? avgScore : "",
-        Nilai_Rata_Rata: nilaiMuncul ? avgScore : "",
-        nilaiRataRata: nilaiMuncul ? avgScore : "",
-        Catatan_Kunjungan: noteCombined,
-        catatanKunjungan: noteCombined,
-        Buku_Laporan: bukuLaporan,
-        bukuLaporan,
-        Aktivitas_DP: aktivitasDp,
-        aktivitasDp,
-        Aktivitas_MT: aktivitasMt,
-        aktivitasMt,
-        Aktivitas_KRT: aktivitasKrt,
-        aktivitasKrt,
-        Kompetensi_Didapat: kompetensiSerialized,
-        kompetensiDidapat: kompetensiSerialized,
-        Kondisi_Bengkel: kondisiSerialized,
-        kondisiBengkel: kondisiSerialized,
-        TTD_Siswa: safeTtdSiswa,
-        ttdSiswa: safeTtdSiswa,
-        Foto_Bukti_Drive: "",
-        fotoBuktiUrl: "",
-        Nilai_DUDI_Terkumpul: nilaiMuncul && avgScore > 0 ? "Ya" : "Belum",
-        nilaiDudiTerkumpul: nilaiMuncul && avgScore > 0,
-        Blangko_Sertifikat_Bawa: stageNum >= studentPolicy.gradeStage ? "Ya" : "Belum",
-        blangkoSertifikatBawa: stageNum >= studentPolicy.gradeStage,
-        Status_Tahap: "Terlaksana",
-        statusTahap: "Terlaksana"
-      };
-      const persistedMonitoring = GoogleDriveSheetService.getInstance().stripFormulaManagedFields(
-        "Monitoring_5_Tahap",
-        matchedExistingRow?._sheetRowNumber ? { ...sheetRow, _sheetRowNumber: matchedExistingRow._sheetRowNumber } : sheetRow
-      );
-      const writeReceipt = await writeLiveSheetViaGas(
-        "Monitoring_5_Tahap",
-        isUpdate ? "UPDATE" : "CREATE",
-        persistedMonitoring
-      );
-      let dudiContactSynced = false;
-      let gradeSynced = false;
-      const postSyncTasks = [];
-      if (inputPemimpin || inputPic || inputTelpDudi || inputHariKerja || inputJamKerja) {
-        postSyncTasks.push(
-          syncDudiContactToMasterAndPengajuan({
-            dudiId: resolvedDudiId || payload.dudi_id,
-            namaDudi: payload.nama_dudi,
-            alamatDudi: payload.alamat_dudi,
-            namaPemimpin: inputPemimpin,
-            namaPic: inputPic,
-            noTelpDudi: inputTelpDudi,
-            hariKerja: inputHariKerja || void 0,
-            jamKerja: inputJamKerja || void 0,
-            createIfMissing: true,
-            overwriteExisting: true
-          }).then((synced) => {
-            dudiContactSynced = synced;
-          }).catch((dudiErr) => {
-            console.warn("[submit-monitoring] Sync DUDI contact warning:", dudiErr);
-          })
-        );
-      }
-      if (nilaiMuncul && avgScore > 0) {
-        postSyncTasks.push(
-          upsertNilaiDanSertifikat({
-            nis: cleanNis,
-            idPenempatan: String(payload.id_penempatan || `PLT-${cleanNis}`),
-            idDudi: resolvedDudiId,
-            namaSiswa: String(payload.nama_siswa || ""),
-            jurusan: String(payload.jurusan || ""),
-            kelas: String(payload.kelas || "-"),
-            namaDudi: String(payload.nama_dudi || ""),
-            k3lh,
-            softskill,
-            teknis,
-            alurBisnis,
-            avgScore,
-            tglTerbit: tglVal
-          }).then(() => {
-            gradeSynced = true;
-          }).catch((gradeErr) => {
-            console.warn("[submit-monitoring] Sync to data_plotting warning:", gradeErr);
-          })
-        );
-      }
-      if (postSyncTasks.length > 0) {
-        await Promise.all(postSyncTasks);
-      }
-      res.json({
-        success: true,
-        verifiedInSpreadsheet: writeReceipt.verified,
-        sheetRowNumber: writeReceipt.sheetRowNumber,
-        savedAt: writeReceipt.savedAt,
-        gradeSynced,
-        dudiContactSynced,
-        dudiContact: inputPemimpin || inputPic || inputTelpDudi || inputHariKerja || inputJamKerja ? {
-          namaPemimpin: inputPemimpin,
-          pic: inputPic,
-          kontak: inputTelpDudi,
-          ...inputHariKerja ? { hariKerja: inputHariKerja } : {},
-          ...inputJamKerja ? { jamKerja: inputJamKerja } : {}
-        } : void 0,
-        message: `Data ${stageStr} berhasil ${isUpdate ? "diperbarui" : "disimpan"} ke Cloud Server.`,
-        monitoring: sheetRow
-      });
+      res.json(result);
     } catch (err) {
-      handlePortalError(res, err);
+      handleSubmissionError(res, err);
+    }
+  });
+  app2.post("/api/public/submit-monitoring-batch", async (req, res) => {
+    try {
+      const result = await executeSubmitMonitoringBatchWorkflow(
+        req.body || {},
+        createServerMonitoringWorkflowAdapter()
+      );
+      res.json(result);
+    } catch (err) {
+      handleSubmissionError(res, err);
     }
   });
   app2.post("/api/public/submit-delivery", async (req, res) => {
     try {
-      const payload = req.body || {};
-      const targetDudiId = String(payload.dudi_id || "").trim();
-      const targetDudiNama = String(payload.nama_dudi || "").trim();
-      const inputPemimpin = String(payload.nama_pemimpin || "").trim();
-      const inputPic = String(payload.nama_pic || "").trim();
-      const inputTelpDudi = String(payload.no_telp_dudi || "").trim();
-      const inputHariKerja = String(payload.hari_kerja || "").trim();
-      const inputJamKerja = String(payload.jam_kerja || "").trim();
-      const inputTelpDigits = inputTelpDudi.replace(/\D/g, "");
-      const fallbackTtdRaw = String(payload.ttd_siswa || payload.ttd_dudi || "").trim();
-      const cleanNote = stripStructuredTagsFromNote(payload.catatan_pengantaran ?? payload.catatan_perkembangan);
-      const tglVal = normalizeToIsoDate(payload.tanggal) || getTodayWibIsoDate();
-      const rawStudents = Array.isArray(payload.students) ? payload.students : [];
-      if (!targetDudiId && !targetDudiNama) {
-        return res.status(400).json({
-          success: false,
-          message: "Identitas DUDI wajib disertakan."
-        });
-      }
-      if (!inputPemimpin || inputPemimpin === "-" || !inputPic || inputPic === "-" || inputTelpDigits.length < 7) {
-        return res.status(400).json({
-          success: false,
-          code: "DUDI_CONTACT_REQUIRED",
-          message: "Nama Pemimpin DUDI, Nama PIC / Pembimbing DUDI, dan No. Telp / WhatsApp DUDI wajib diisi lengkap."
-        });
-      }
-      if (!inputHariKerja || !inputJamKerja) {
-        return res.status(400).json({
-          success: false,
-          code: "DUDI_SCHEDULE_REQUIRED",
-          message: "Hari Kerja dan Jam Kerja DUDI wajib dilengkapi saat Pengantaran."
-        });
-      }
-      if (payload.spelling_confirmed !== true) {
-        return res.status(400).json({
-          success: false,
-          code: "SPELLING_CONFIRMATION_REQUIRED",
-          message: "Harap centang konfirmasi validasi petugas & jadwal DUDI terlebih dahulu."
-        });
-      }
-      const validStudents = rawStudents.filter(
-        (s) => s && (String(s.nis || "").trim() || String(s.nama_siswa || "").trim())
+      const result = await executeSubmitDeliveryValidationWorkflow(
+        req.body || {},
+        createServerMonitoringWorkflowAdapter()
       );
-      if (validStudents.length === 0) {
-        return res.status(400).json({
-          success: false,
-          message: "Pilih minimal 1 siswa yang diantar untuk DUDI ini."
-        });
-      }
-      for (const stu of validStudents) {
-        const stuTtdRaw = String(stu.ttd_siswa || fallbackTtdRaw).trim();
-        if (!stuTtdRaw.startsWith("svgpath:")) {
-          return res.status(400).json({
-            success: false,
-            code: "DELIVERY_TTD_REQUIRED",
-            message: `Tanda Tangan Siswa (${String(stu.nama_siswa || stu.nis || "terpilih").trim()}) wajib diisi sebagai bukti pengantaran.`
-          });
-        }
-      }
-      const stageStr = getStageValueByNumber(1);
-      const wsConfig = await getFirestoreWorkspaceConfig(false);
-      const stageControl = normalizeServerMonitoringStageControl(wsConfig.monitoringStageControl);
-      if (!stageControl.unlockedStages.includes(1)) {
-        return res.status(403).json({
-          success: false,
-          code: "STAGE_GLOBALLY_LOCKED",
-          message: stageControl.lockedReason ? `${stageStr} sedang dikunci oleh SuperAdmin (${stageControl.lockedReason}).` : `${stageStr} sedang dikunci sementara oleh SuperAdmin.`
-        });
-      }
-      const deliveryBatchSheets = stageControl.requireIssuedLetter !== false ? ["Log_Penerbitan_Surat", "Monitoring_5_Tahap"] : ["Monitoring_5_Tahap"];
-      const { sheets: deliverySheets } = await fetchBatchSheetsViaGas(
-        deliveryBatchSheets,
-        new Set(deliveryBatchSheets),
-        true
-      ).catch(() => ({ sheets: {} }));
-      if (stageControl.requireIssuedLetter !== false) {
-        const { issuedStages } = resolveIssuedStagesForDudi(
-          deliverySheets["Log_Penerbitan_Surat"] || [],
-          targetDudiId,
-          targetDudiNama
-        );
-        if (!issuedStages.includes(1)) {
-          return res.status(403).json({
-            success: false,
-            code: "LETTER_NOT_ISSUED",
-            message: `Surat ${stageStr} untuk DUDI "${targetDudiNama || "ini"}" belum diterbitkan Admin Hubin di Pusat Dokumen.`
-          });
-        }
-      }
-      let resolvedDudiId = targetDudiId;
-      if (!resolvedDudiId && targetDudiNama) {
-        const dudiRes = await fetchLiveSheetViaGas("Master_DUDI", false).catch(() => ({
-          rows: []
-        }));
-        const targetDudiNorm = normalizeStr(targetDudiNama);
-        const matchedDudi = dudiRes.rows.find(
-          (d) => normalizeStr(pickField(d, "Nama_DUDI", "namaDudi")) === targetDudiNorm
-        );
-        if (matchedDudi) {
-          resolvedDudiId = pickField(matchedDudi, "ID", "id");
-        }
-      }
-      const monRes = { rows: deliverySheets["Monitoring_5_Tahap"] || [] };
-      const sheetService = GoogleDriveSheetService.getInstance();
-      const results = [];
-      const rowsToCreate = [];
-      const rowsToUpdate = [];
-      for (const stu of validStudents) {
-        const cleanNis = stripNisSymbols(stu.nis) || String(stu.nis || "").trim();
-        const inputIdPenempatan = String(stu.id_penempatan || `PLT-${cleanNis}`).trim();
-        const stuTtdRaw = String(stu.ttd_siswa || fallbackTtdRaw).trim();
-        const safeStuTtd = stuTtdRaw.startsWith("svgpath:") ? stuTtdRaw : "";
-        const matchedExistingRow = monRes.rows.find((r) => {
-          const rStage = extractStageNumber(pickField(r, "Tahap", "tahap"));
-          if (rStage !== 1) return false;
-          const rNisDigits = stripNisSymbols(pickField(r, "NIS", "nis")) || pickField(r, "NIS", "nis");
-          const rPlt = pickField(r, "ID_Penempatan", "idPenempatan");
-          return Boolean(
-            cleanNis && rNisDigits === cleanNis || inputIdPenempatan && rPlt === inputIdPenempatan
-          );
-        });
-        const existingMonId = matchedExistingRow ? pickField(matchedExistingRow, "ID_Monitoring", "idMonitoring", "id") : "";
-        const isUpdate = Boolean(existingMonId);
-        const idMonitoring = existingMonId || `MON-${Date.now()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
-        const sheetRow = {
-          id: idMonitoring,
-          ID_Monitoring: idMonitoring,
-          idMonitoring,
-          ID_Penempatan: inputIdPenempatan,
-          idPenempatan: inputIdPenempatan,
-          ID_DUDI: resolvedDudiId,
-          idDudi: resolvedDudiId,
-          DUDI_Tujuan: targetDudiNama,
-          dudiTujuan: targetDudiNama,
-          Alamat_DUDI: String(payload.alamat_dudi || ""),
-          alamatDudi: String(payload.alamat_dudi || ""),
-          NIS: cleanNis,
-          nis: cleanNis,
-          Nama_Siswa: String(stu.nama_siswa || ""),
-          namaSiswa: String(stu.nama_siswa || ""),
-          Jurusan: String(stu.jurusan || ""),
-          jurusan: String(stu.jurusan || ""),
-          ID_Guru_Pendamping: String(payload.guru_id || ""),
-          idGuruPendamping: String(payload.guru_id || ""),
-          Guru_Pendamping: String(payload.guru_pembimbing || ""),
-          guruPendamping: String(payload.guru_pembimbing || ""),
-          Tahap: stageStr,
-          tahap: stageStr,
-          Tanggal_Kunjungan: tglVal,
-          tanggalKunjungan: tglVal,
-          Sakit: 0,
-          sakit: 0,
-          Izin: 0,
-          izin: 0,
-          Alpha: 0,
-          alpha: 0,
-          Nilai_PKL_Muncul: "Belum",
-          nilaiPklMuncul: false,
-          Catatan_Kunjungan: cleanNote,
-          catatanKunjungan: cleanNote,
-          Buku_Laporan: "",
-          bukuLaporan: "",
-          Aktivitas_DP: "",
-          aktivitasDp: "",
-          Aktivitas_MT: "",
-          aktivitasMt: "",
-          Aktivitas_KRT: "",
-          aktivitasKrt: "",
-          Kompetensi_Didapat: "",
-          kompetensiDidapat: "",
-          Kondisi_Bengkel: "",
-          kondisiBengkel: "",
-          TTD_Siswa: safeStuTtd,
-          ttdSiswa: safeStuTtd,
-          Foto_Bukti_Drive: "",
-          fotoBuktiUrl: "",
-          Nilai_DUDI_Terkumpul: "Belum",
-          nilaiDudiTerkumpul: false,
-          Blangko_Sertifikat_Bawa: "Belum",
-          blangkoSertifikatBawa: false,
-          Status_Tahap: "Terlaksana",
-          statusTahap: "Terlaksana"
-        };
-        const persistedRow = sheetService.stripFormulaManagedFields(
-          "Monitoring_5_Tahap",
-          matchedExistingRow?._sheetRowNumber ? { ...sheetRow, _sheetRowNumber: matchedExistingRow._sheetRowNumber } : sheetRow
-        );
-        if (isUpdate) {
-          rowsToUpdate.push(persistedRow);
-        } else {
-          rowsToCreate.push(persistedRow);
-        }
-        results.push({
-          nis: cleanNis,
-          namaSiswa: String(stu.nama_siswa || ""),
-          idPenempatan: inputIdPenempatan,
-          idMonitoring,
-          tanggal: tglVal,
-          ttdSiswa: safeStuTtd,
-          catatan: cleanNote,
-          status: "Terlaksana",
-          sheetRowNumber: matchedExistingRow?._sheetRowNumber
-        });
-      }
-      let lastWriteReceipt = {
-        verified: false
-      };
-      let dudiContactSynced = false;
-      const writeMonBatch = async () => {
-        if (rowsToUpdate.length > 0) {
-          lastWriteReceipt = await writeLiveSheetViaGas("Monitoring_5_Tahap", "BULK_UPDATE", {
-            ids: rowsToUpdate.map((r) => r.id),
-            updatedRows: rowsToUpdate
-          });
-        }
-        if (rowsToCreate.length > 0) {
-          lastWriteReceipt = await writeLiveSheetViaGas("Monitoring_5_Tahap", "IMPORT", rowsToCreate);
-        }
-      };
-      const [, syncedDudiResult] = await Promise.all([
-        writeMonBatch(),
-        syncDudiContactToMasterAndPengajuan({
-          dudiId: resolvedDudiId || targetDudiId,
-          namaDudi: targetDudiNama,
-          alamatDudi: payload.alamat_dudi,
-          namaPemimpin: inputPemimpin,
-          namaPic: inputPic,
-          noTelpDudi: inputTelpDudi,
-          hariKerja: inputHariKerja,
-          jamKerja: inputJamKerja,
-          createIfMissing: true,
-          overwriteExisting: true
-        }).catch(() => false)
-      ]);
-      dudiContactSynced = Boolean(syncedDudiResult);
-      res.json({
-        success: true,
-        verifiedInSpreadsheet: lastWriteReceipt.verified,
-        sheetRowNumber: lastWriteReceipt.sheetRowNumber,
-        savedAt: lastWriteReceipt.savedAt || (/* @__PURE__ */ new Date()).toISOString(),
-        dudiContactSynced,
-        dudiContact: {
-          namaPemimpin: inputPemimpin,
-          pic: inputPic,
-          kontak: inputTelpDudi,
-          hariKerja: inputHariKerja,
-          jamKerja: inputJamKerja
-        },
-        savedCount: results.length,
-        results,
-        message: `Validasi petugas DUDI & ${stageStr} berhasil disimpan untuk ${results.length} siswa.`
-      });
+      res.json(result);
     } catch (err) {
-      handlePortalError(res, err);
+      handleSubmissionError(res, err);
     }
   });
   app2.post("/api/public/update-grades", async (req, res) => {
     try {
-      const payload = req.body || {};
-      const nis = stripNisSymbols(payload.nis) || String(payload.nis || "").trim();
-      const namaSiswa = String(payload.nama_siswa || "").trim();
-      const idPenempatan = String(payload.id_penempatan || (nis ? `PLT-${nis}` : "")).trim();
-      if (!nis || !namaSiswa) {
-        return res.status(400).json({
-          success: false,
-          message: "NIS dan Nama Siswa wajib diisi untuk mengubah nilai."
-        });
-      }
-      const k3lh = Math.min(100, Math.max(0, Number(payload.nilai_k3lh ?? 0) || 0));
-      const softskill = Math.min(100, Math.max(0, Number(payload.nilai_softskill ?? 0) || 0));
-      const teknis = Math.min(100, Math.max(0, Number(payload.nilai_kompetensi_teknis ?? 0) || 0));
-      const alurBisnis = Math.min(100, Math.max(0, Number(payload.nilai_alur_bisnis ?? 0) || 0));
-      const avgScore = calculateEqualWeightedAverage(k3lh, softskill, teknis, alurBisnis);
-      const predikat = getPredikatFromScore(avgScore);
-      const tglVal = normalizeToIsoDate(payload.tanggal) || getTodayWibIsoDate();
-      const monRes = await fetchLiveSheetViaGas("Monitoring_5_Tahap", true).catch(() => ({ rows: [] }));
-      const targetMonId = String(payload.monitoring_id || "").trim();
-      const matchedRows = monRes.rows.filter((r) => {
-        const rMonId = pickField(r, "ID_Monitoring", "idMonitoring", "id");
-        const rNis = pickField(r, "NIS", "nis");
-        const rNisDigits = stripNisSymbols(rNis);
-        const rPlt = pickField(r, "ID_Penempatan", "idPenempatan");
-        if (targetMonId && rMonId === targetMonId) return true;
-        if (nis && (rNisDigits === nis || rNis === nis)) return true;
-        if (idPenempatan && rPlt === idPenempatan) return true;
-        return false;
-      });
-      const targetRow = (targetMonId ? matchedRows.find((r) => pickField(r, "ID_Monitoring", "idMonitoring", "id") === targetMonId) : void 0) || [...matchedRows].reverse().find((r) => {
-        const flag = normalizeStr(pickField(r, "Nilai_DUDI_Terkumpul", "nilaiDudiTerkumpul"));
-        const avg = Number(r.Nilai_rata_rata ?? r.Nilai_Rata_Rata ?? r.nilaiRataRata ?? 0);
-        return flag === "ya" || flag === "true" || avg > 0;
-      }) || matchedRows[matchedRows.length - 1];
-      let resolvedMonId = targetMonId;
-      let resolvedStage = String(payload.tahap_monitoring || getStageValueByNumber(5));
-      let resolvedDudiId = String(payload.dudi_id || "").trim();
-      if (!resolvedDudiId && targetRow) {
-        resolvedDudiId = pickField(targetRow, "ID_DUDI", "idDudi");
-      }
-      if (!resolvedDudiId && payload.nama_dudi) {
-        const dudiRes = await fetchLiveSheetViaGas("Master_DUDI", false).catch(() => ({ rows: [] }));
-        const targetDudiNorm = normalizeStr(payload.nama_dudi);
-        const matchedDudi = dudiRes.rows.find(
-          (d) => normalizeStr(pickField(d, "Nama_DUDI", "namaDudi")) === targetDudiNorm
-        );
-        if (matchedDudi) {
-          resolvedDudiId = pickField(matchedDudi, "ID", "id");
-        }
-      }
-      const sheetSvc = GoogleDriveSheetService.getInstance();
-      if (targetRow) {
-        resolvedMonId = pickField(targetRow, "ID_Monitoring", "idMonitoring", "id");
-        resolvedStage = pickField(targetRow, "Tahap", "tahap") || resolvedStage;
-        const rawNote = String(targetRow.Catatan_Kunjungan ?? targetRow.catatanKunjungan ?? "");
-        const existingF0701 = rawNote.match(/\[F0701:[^\]]+\]/i);
-        const cleanNoteBase = stripStructuredTagsFromNote(rawNote);
-        const cleanNote = [cleanNoteBase, existingF0701 ? existingF0701[0] : ""].filter(Boolean).join(" ").trim();
-        await writeLiveSheetViaGas(
-          "Monitoring_5_Tahap",
-          "UPDATE",
-          sheetSvc.stripFormulaManagedFields("Monitoring_5_Tahap", {
-            id: resolvedMonId,
-            ID_Monitoring: resolvedMonId,
-            idMonitoring: resolvedMonId,
-            _sheetRowNumber: targetRow._sheetRowNumber,
-            ID_Penempatan: pickField(targetRow, "ID_Penempatan", "idPenempatan") || idPenempatan,
-            ID_DUDI: resolvedDudiId,
-            ID_Guru_Pendamping: pickField(targetRow, "ID_Guru_Pendamping", "idGuruPendamping") || String(payload.guru_id || ""),
-            Nilai_PKL_Muncul: "Ya",
-            nilaiPklMuncul: true,
-            Nilai_K3LH: k3lh,
-            nilaiK3lh: k3lh,
-            Nilai_Softskills: softskill,
-            Nilai_Softskill: softskill,
-            nilaiSoftskill: softskill,
-            Nilai_Hardskills: teknis,
-            Nilai_Kompetensi_Teknis: teknis,
-            nilaiKompetensiTeknis: teknis,
-            Nilai_Alur_Bisnis_Dunia_Kerja: alurBisnis,
-            Nilai_Alur_Bisnis: alurBisnis,
-            nilaiAlurBisnis: alurBisnis,
-            Nilai_DUDI_Terkumpul: "Ya",
-            nilaiDudiTerkumpul: true,
-            Catatan_Kunjungan: cleanNote,
-            catatanKunjungan: cleanNote
-          })
-        );
-      } else {
-        resolvedMonId = `MON-${Date.now()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
-        const stageNum = extractStageNumber(resolvedStage) || 5;
-        await writeLiveSheetViaGas(
-          "Monitoring_5_Tahap",
-          "CREATE",
-          sheetSvc.stripFormulaManagedFields("Monitoring_5_Tahap", {
-            id: resolvedMonId,
-            ID_Monitoring: resolvedMonId,
-            idMonitoring: resolvedMonId,
-            ID_Penempatan: idPenempatan,
-            idPenempatan,
-            ID_DUDI: resolvedDudiId,
-            NIS: nis,
-            ID_Guru_Pendamping: String(payload.guru_id || ""),
-            Tahap: resolvedStage,
-            Tanggal_Kunjungan: tglVal,
-            Sakit: 0,
-            Izin: 0,
-            Alpha: 0,
-            Nilai_PKL_Muncul: "Ya",
-            Nilai_K3LH: k3lh,
-            Nilai_Softskills: softskill,
-            Nilai_Softskill: softskill,
-            Nilai_Hardskills: teknis,
-            Nilai_Kompetensi_Teknis: teknis,
-            Nilai_Alur_Bisnis_Dunia_Kerja: alurBisnis,
-            Nilai_Alur_Bisnis: alurBisnis,
-            Catatan_Kunjungan: "",
-            Nilai_DUDI_Terkumpul: "Ya",
-            Blangko_Sertifikat_Bawa: stageNum >= 5 ? "Ya" : "Belum",
-            Status_Tahap: "Terlaksana"
-          })
-        );
-      }
-      let nilaiSynced = false;
-      try {
-        await upsertNilaiDanSertifikat({
-          nis,
-          idPenempatan,
-          idDudi: resolvedDudiId,
-          namaSiswa,
-          jurusan: String(payload.jurusan || ""),
-          kelas: String(payload.kelas || "-"),
-          namaDudi: String(payload.nama_dudi || ""),
-          k3lh,
-          softskill,
-          teknis,
-          alurBisnis,
-          avgScore,
-          tglTerbit: tglVal
-        });
-        nilaiSynced = true;
-      } catch (syncErr) {
-        console.warn("[update-grades] Sync to data_plotting warning:", syncErr);
-      }
-      res.json({
-        success: true,
-        nilaiSynced,
-        message: `Perubahan nilai PKL ${namaSiswa} (${avgScore}) berhasil disimpan ke Cloud Server.`,
-        gradeSummary: {
-          monitoringId: resolvedMonId,
-          k3lh,
-          softskill,
-          teknis,
-          alurBisnis,
-          rataRata: avgScore,
-          predikat,
-          tahapDiinput: resolvedStage,
-          tanggal: tglVal
-        }
-      });
+      const result = await executeUpdateMonitoringGradesWorkflow(
+        req.body || {},
+        createServerMonitoringWorkflowAdapter()
+      );
+      res.json(result);
     } catch (err) {
-      handlePortalError(res, err);
+      handleSubmissionError(res, err);
     }
   });
+}
+
+// server/routes/public/publicTeacherMonitoringRoutes.ts
+function registerPublicTeacherMonitoringRoutes(app2) {
+  registerTeacherQueryRoutes(app2);
+  registerTeacherSubmissionRoutes(app2);
 }
 
 // server/routes/publicPortalRoutes.ts
@@ -7784,7 +10429,14 @@ function registerDocumentRoutes(app2) {
   });
   app2.post("/api/documents/signers", async (req, res) => {
     try {
-      await requireAdminAuth(req);
+      const actor = await requireAdminAuth(req);
+      if (!ISSUED_LETTER_ADMIN_ROLES.has(actor.role)) {
+        return res.status(403).json({
+          success: false,
+          code: "FORBIDDEN_ROLE",
+          message: "Hanya SuperAdmin, Admin Hubin, atau Pokja yang dapat memperbarui penanda tangan surat."
+        });
+      }
       const nextKepala = String(req.body?.kepalaSekolah || "").trim().slice(0, 150);
       if (!nextKepala) {
         return res.status(400).json({
@@ -8116,6 +10768,10 @@ function registerDocumentRoutes(app2) {
 }
 
 // server.ts
+dns.setDefaultResultOrder("ipv4first");
+if (typeof net.setDefaultAutoSelectFamilyAttemptTimeout === "function") {
+  net.setDefaultAutoSelectFamilyAttemptTimeout(500);
+}
 var app = express();
 var PORT = Number(process.env.PORT) || 3e3;
 var jsonParser = express.json({ limit: "6mb" });
@@ -8164,6 +10820,7 @@ app.get("/api/health", (_req, res) => {
     status: "ok",
     runtime: isServerlessRuntime ? "vercel-serverless" : "node-server",
     firestoreConfigured: Boolean(firebaseCfg.projectId),
+    ...getSheetsApiDiagnostics(),
     timestamp: (/* @__PURE__ */ new Date()).toISOString()
   });
 });
@@ -8185,22 +10842,31 @@ app.use((err, _req, res, _next) => {
 });
 async function startServer() {
   if (process.env.NODE_ENV !== "production" && !isServerlessRuntime) {
+    const httpServer = http.createServer(app);
     const vitePkg = "vite";
     const { createServer: createViteServer } = await import(
       /* @vite-ignore */
       vitePkg
     );
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        allowedHosts: true,
+        ws: { server: httpServer },
+        ...process.env.DISABLE_HMR === "true" ? { hmr: false } : { hmr: { server: httpServer } }
+      },
       appType: "spa"
     });
     app.use(vite.middlewares);
-  } else {
-    app.use(express.static(path2.join(__dirnameResolved, "dist")));
-    app.get("*", (_req, res) => {
-      res.sendFile(path2.join(__dirnameResolved, "dist", "index.html"));
+    httpServer.listen(PORT, "0.0.0.0", () => {
+      console.log(`SI-HUBIN Server running at http://0.0.0.0:${PORT}`);
     });
+    return;
   }
+  app.use(express.static(path2.join(__dirnameResolved, "dist")));
+  app.get("*", (_req, res) => {
+    res.sendFile(path2.join(__dirnameResolved, "dist", "index.html"));
+  });
   app.listen(PORT, "0.0.0.0", () => {
     console.log(`SI-HUBIN Server running at http://0.0.0.0:${PORT}`);
   });

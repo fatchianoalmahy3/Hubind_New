@@ -104,14 +104,17 @@ export async function directSaveDudiContactVerification(payload: {
   dudi_id: string;
   nama_dudi: string;
   alamat_dudi?: string;
-  nama_pemimpin: string;
+  nama_pemimpin?: string;
   nama_pic: string;
-  no_telp_dudi: string;
+  no_telp_dudi?: string;
   hari_kerja?: string;
   jam_kerja?: string;
   spelling_confirmed: boolean;
+  pic_only?: boolean;
 }) {
-  const inputPemimpin = String(payload.nama_pemimpin || '').trim();
+  const picOnly = payload.pic_only === true;
+  const rawPemimpin = String(payload.nama_pemimpin || '').trim();
+  const inputPemimpin = picOnly && rawPemimpin === '-' ? '' : rawPemimpin;
   const inputPic = String(payload.nama_pic || '').trim();
   const inputTelp = String(payload.no_telp_dudi || '').trim();
   const inputHariKerja = String(payload.hari_kerja || '').trim();
@@ -126,12 +129,14 @@ export async function directSaveDudiContactVerification(payload: {
     telp: inputTelp,
     hariKerja: inputHariKerja || undefined,
     jamKerja: inputJamKerja || undefined,
-    allowPartialFallback: false,
+    allowPartialFallback: picOnly,
   });
 
   return {
     success: true,
-    message: 'Data kontak & pimpinan DUDI berhasil dikonfirmasi dan disimpan.',
+    message: picOnly
+      ? 'Nama DUDI & Pembimbing DUDI berhasil dikonfirmasi dan disimpan.'
+      : 'Data kontak & pimpinan DUDI berhasil dikonfirmasi dan disimpan.',
     dudiContact: {
       namaPemimpin: inputPemimpin,
       pic: inputPic,

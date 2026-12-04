@@ -155,8 +155,58 @@ export function useDocumentHubData({
     setIssuedLetters(rows);
   };
 
+  const syncDocRepositoriesFromCache = () => {
+    const readCached = <RowT extends { id: string }>(svc: {
+      tryHydrateSync: () => boolean;
+      hasHydratedData: () => boolean;
+      querySync: (
+        filter: Record<string, any>,
+        sort: { column: null; direction: 'asc' },
+        page: number,
+        pageSize: number,
+        search: string
+      ) => { data: RowT[]; filteredData?: RowT[] };
+    }): RowT[] | null => {
+      svc.tryHydrateSync();
+      if (!svc.hasHydratedData()) return null;
+      const res = svc.querySync({}, { column: null, direction: 'asc' }, 1, Number.MAX_SAFE_INTEGER, '');
+      return res.filteredData || res.data;
+    };
+
+    const dRows = readCached(DudiService.getInstance());
+    const gRows = readCached(GuruService.getInstance());
+    const pRows = readCached(SiswaPklService.getInstance());
+    const reqRows = readCached(PengajuanService.getInstance());
+    const sRows = readCached(SiswaService.getInstance());
+    const mRows = readCached(MonitoringService.getInstance());
+
+    if (dRows) setDudiList(dRows);
+    if (gRows) setGuruList(gRows);
+    if (pRows) setPenempatanList(pRows);
+    if (reqRows) setPengajuanList(reqRows);
+    if (sRows) setSiswaList(sRows);
+    if (mRows) setMonitoringList(mRows);
+
+    return { dRows, gRows, pRows, reqRows, sRows, mRows };
+  };
+
   const loadDataForDoc = async (forceReload = false) => {
-    setLoading(true);
+    const warm = !forceReload ? syncDocRepositoriesFromCache() : null;
+    const hasWarmPrimary =
+      !forceReload &&
+      Boolean(
+        activeDocKey === 'doc_mou'
+          ? warm?.dRows
+          : activeDocKey === 'doc_pengajuan'
+          ? warm?.reqRows
+          : activeDocKey === 'doc_surat_tugas' || activeDocKey === 'doc_paket_monitoring'
+          ? warm?.gRows && warm?.pRows
+          : warm?.pRows
+      );
+
+    if (!hasWarmPrimary) {
+      setLoading(true);
+    }
     setError(null);
     void refreshIssuedLetters(forceReload);
     try {
@@ -272,6 +322,38 @@ export function useDocumentHubData({
     setSelectedSuratTugasDudi('ALL_UNLOCKED');
     setGeneratedBundlePdf(null);
     void loadDataForDoc(false);
+  }, [activeDocKey]);
+
+  useEffect(() => {
+    const syncSilent = () => {
+      syncDocRepositoriesFromCache();
+    };
+    const unsubs = [
+      DudiService.getInstance().onDataUpdated((meta) => {
+        if (!meta?.revalidatingOnly) syncSilent();
+      }),
+      GuruService.getInstance().onDataUpdated((meta) => {
+        if (!meta?.revalidatingOnly) syncSilent();
+      }),
+      PengajuanService.getInstance().onDataUpdated((meta) => {
+        if (!meta?.revalidatingOnly) syncSilent();
+      }),
+      SiswaPklService.getInstance().onDataUpdated((meta) => {
+        if (!meta?.revalidatingOnly) syncSilent();
+      }),
+      SiswaService.getInstance().onDataUpdated((meta) => {
+        if (!meta?.revalidatingOnly) syncSilent();
+      }),
+      MonitoringService.getInstance().onDataUpdated((meta) => {
+        if (!meta?.revalidatingOnly) syncSilent();
+      }),
+      client.onBootstrapUpdated(() => {
+        void loadDataForDoc(false);
+      }),
+    ];
+    return () => {
+      unsubs.forEach((fn) => fn());
+    };
   }, [activeDocKey]);
 
   useEffect(() => {

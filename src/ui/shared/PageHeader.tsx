@@ -16,7 +16,7 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
   subtitle,
   badge,
   icon: Icon,
-  iconContainerClassName = 'w-9 h-9 rounded-lg bg-blue-50 border border-blue-200 text-blue-600 flex items-center justify-center shrink-0',
+  iconContainerClassName = 'w-9 h-9 rounded-lg bg-slate-50 border border-slate-200 text-[#0D2645] flex items-center justify-center shrink-0',
   actions,
   actionsLayout = 'inline',
   className = '',
@@ -35,13 +35,14 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
           </div>
         )}
         <div className="flex-1 min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-lg sm:text-xl font-bold text-slate-900 tracking-tight leading-snug">
+          <div className="flex flex-wrap items-baseline gap-2">
+            <h1 className="text-lg sm:text-xl font-bold text-[#0D2645] tracking-tight leading-snug">
               {title}
             </h1>
             {badge && (
-              <span className="px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-[11px] font-semibold text-slate-600 whitespace-nowrap">
-                {badge}
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 whitespace-nowrap">
+                <span className="text-slate-300" aria-hidden="true">·</span>
+                <span>{badge}</span>
               </span>
             )}
           </div>

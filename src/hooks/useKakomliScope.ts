@@ -54,20 +54,39 @@ export function useKakomliScope<T extends { id: string }>({
     const guruSvc = GuruService.getInstance();
     const siswaSvc = SiswaService.getInstance();
 
+    let lastJurVer = jurSvc.getDataVersion();
+    let lastGuruVer = guruSvc.getDataVersion();
+    let lastSiswaVer = siswaSvc.getDataVersion();
+
     const syncLocalFromRepos = () => {
       if (!active) return;
       jurSvc.tryHydrateSync();
       guruSvc.tryHydrateSync();
       siswaSvc.tryHydrateSync();
-      setScopeJurusanList(
-        jurSvc.querySync({}, { column: null, direction: 'asc' }, 1, 1000, '').filteredData || []
-      );
-      setScopeGuruList(
-        guruSvc.querySync({}, { column: null, direction: 'asc' }, 1, 1000, '').filteredData || []
-      );
-      setScopeSiswaList(
-        siswaSvc.querySync({}, { column: null, direction: 'asc' }, 1, 5000, '').filteredData || []
-      );
+
+      const nextJurVer = jurSvc.getDataVersion();
+      if (nextJurVer !== lastJurVer) {
+        lastJurVer = nextJurVer;
+        setScopeJurusanList(
+          jurSvc.querySync({}, { column: null, direction: 'asc' }, 1, 1000, '').filteredData || []
+        );
+      }
+
+      const nextGuruVer = guruSvc.getDataVersion();
+      if (nextGuruVer !== lastGuruVer) {
+        lastGuruVer = nextGuruVer;
+        setScopeGuruList(
+          guruSvc.querySync({}, { column: null, direction: 'asc' }, 1, 1000, '').filteredData || []
+        );
+      }
+
+      const nextSiswaVer = siswaSvc.getDataVersion();
+      if (nextSiswaVer !== lastSiswaVer) {
+        lastSiswaVer = nextSiswaVer;
+        setScopeSiswaList(
+          siswaSvc.querySync({}, { column: null, direction: 'asc' }, 1, 5000, '').filteredData || []
+        );
+      }
     };
 
     Promise.all([
@@ -76,9 +95,18 @@ export function useKakomliScope<T extends { id: string }>({
       siswaSvc.getAll().catch(() => [] as Siswa[]),
     ]).then(([jRows, gRows, sRows]) => {
       if (!active) return;
-      setScopeJurusanList(jRows);
-      setScopeGuruList(gRows);
-      setScopeSiswaList(sRows);
+      if (jurSvc.getDataVersion() !== lastJurVer || (lastJurVer === 0 && jRows.length > 0)) {
+        lastJurVer = jurSvc.getDataVersion();
+        setScopeJurusanList(jRows);
+      }
+      if (guruSvc.getDataVersion() !== lastGuruVer || (lastGuruVer === 0 && gRows.length > 0)) {
+        lastGuruVer = guruSvc.getDataVersion();
+        setScopeGuruList(gRows);
+      }
+      if (siswaSvc.getDataVersion() !== lastSiswaVer || (lastSiswaVer === 0 && sRows.length > 0)) {
+        lastSiswaVer = siswaSvc.getDataVersion();
+        setScopeSiswaList(sRows);
+      }
     });
 
     const unsubJ = jurSvc.onDataUpdated(syncLocalFromRepos);

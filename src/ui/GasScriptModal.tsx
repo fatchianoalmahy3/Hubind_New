@@ -170,7 +170,7 @@ export const GasScriptModal: React.FC<GasScriptModalProps> = ({ isOpen, onClose 
             {activeTab === 'api' ? (
               <ol className="list-decimal list-inside space-y-0.5 text-purple-800 text-[11px] leading-relaxed">
                 <li>
-                  Buka Spreadsheet aktif &rarr; menu <b>Ekstensi</b> &rarr; <b>Apps Script</b>. Hapus kode lama di <code>Code.gs</code> (ubah nama menjadi <code>01_ConfigAndHelpers</code>), lalu klik tombol <b>+</b> &rarr; <b>Script</b> untuk membuat 3 file tambahan (<code>02_WebAppRouter</code>, <code>03_RelationalMigration</code>, <code>04_PdfAndYearlyRollover</code>) di proyek yang sama.
+                  Buka Database Cloud Server aktif &rarr; menu <b>Ekstensi</b> &rarr; <b>Apps Script</b>. Hapus kode lama di <code>Code.gs</code> (ubah nama menjadi <code>01_ConfigAndHelpers</code>), lalu klik tombol <b>+</b> &rarr; <b>Script</b> untuk membuat 3 file tambahan (<code>02_WebAppRouter</code>, <code>03_RelationalMigration</code>, <code>04_PdfAndYearlyRollover</code>) di proyek yang sama.
                 </li>
                 <li>
                   Tempel masing-masing isi modul di bawah ke file yang sesuai &rarr; tekan <b>Simpan semua (Ctrl+S)</b>. Pastikan tidak ada fungsi duplikat di file lama.

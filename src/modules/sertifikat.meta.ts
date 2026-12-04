@@ -84,6 +84,15 @@ export const SertifikatMetadata: ModuleMetadata<Sertifikat> = {
       placeholder: 'Pilih NIS dari Master Siswa...',
     },
     {
+      key: 'nisn',
+      label: 'NISN',
+      type: 'text',
+      isTableColumn: false,
+      isFormInput: false,
+      isSearchable: true,
+      isSortable: true,
+    },
+    {
       key: 'namaSiswa',
       label: 'Nama Siswa',
       type: 'text',

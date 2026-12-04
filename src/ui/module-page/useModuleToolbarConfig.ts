@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import {
   BarChart3,
+  BookOpenCheck,
   Calendar,
   Code2,
   Download,
@@ -59,6 +60,7 @@ interface UseModuleToolbarConfigParams<T extends { id: string }> {
   ) => void;
   onOpenSimulator?: () => void;
   onOpenGas?: () => void;
+  onOpenRaportCriteria?: () => void;
   onOpenAddModal: () => void;
 }
 
@@ -92,9 +94,10 @@ export function useModuleToolbarConfig<T extends { id: string }>({
   onOpenDocsForStudent,
   onOpenSimulator,
   onOpenGas,
+  onOpenRaportCriteria,
   onOpenAddModal,
 }: UseModuleToolbarConfigParams<T>) {
-  const quickFilters = useMemo<ToolbarQuickFilter[]>(() => {
+  const quickFilterDescriptors = useMemo(() => {
     const filterable = metadata.fields.filter((f) => f.isFilterable).slice(0, 3);
     return filterable
       .map((field) => {
@@ -124,18 +127,24 @@ export function useModuleToolbarConfig<T extends { id: string }>({
           options.sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
         }
 
-        const rawFilterVal = filter[key];
-        const value = Array.isArray(rawFilterVal) ? '' : String(rawFilterVal ?? '');
-
         return {
           key,
           label: field.label,
-          value,
           options,
         };
       })
       .filter((qf) => qf.options.length > 0);
-  }, [metadata.fields, unfilteredData, filter]);
+  }, [metadata.fields, unfilteredData]);
+
+  const quickFilters = useMemo<ToolbarQuickFilter[]>(() => {
+    return quickFilterDescriptors.map((qf) => {
+      const rawFilterVal = filter[qf.key];
+      return {
+        ...qf,
+        value: Array.isArray(rawFilterVal) ? '' : String(rawFilterVal ?? ''),
+      };
+    });
+  }, [quickFilterDescriptors, filter]);
 
   const handleQuickFilterChange = (key: string, value: string) => {
     const nextFilter = { ...filter };
@@ -232,6 +241,17 @@ export function useModuleToolbarConfig<T extends { id: string }>({
       variant: 'secondary',
       onClick: onOpenStageControl,
       title: 'Kunci atau Buka Tahapan Monitoring (Khusus SuperAdmin)',
+    });
+  }
+  if (metadata.id === 'sertifikat' && onOpenRaportCriteria) {
+    leftActions.push({
+      id: 'raport_criteria',
+      label: 'Kriteria Deskripsi Raport',
+      icon: BookOpenCheck,
+      iconClassName: 'text-indigo-600',
+      variant: 'secondary',
+      onClick: onOpenRaportCriteria,
+      title: 'Atur kriteria deskripsi otomatis & catatan Raport PKL (Khusus Pokja Hubind)',
     });
   }
 

@@ -1,8 +1,16 @@
 @import "tailwindcss";
 
+@font-face {
+  font-family: "Times New Roman Custom";
+  src: url("/assets/fonts/times.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
 @theme {
   --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-serif: "Times New Roman", "Tinos", Times, serif;
+  --font-serif: "Times New Roman Custom", "Times New Roman", "Tinos", Times, serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
@@ -232,8 +240,11 @@
     padding: 0 !important;
     background: #ffffff !important;
     overflow: visible !important;
-    color: #0f172a !important;
+    color: #000000 !important;
     font-family: var(--font-serif) !important;
+    -webkit-font-smoothing: auto !important;
+    -moz-osx-font-smoothing: auto !important;
+    font-synthesis-weight: auto;
   }
 
   #hubin-print-portal .print-sheet {
@@ -247,7 +258,11 @@
     box-shadow: none !important;
     background: #ffffff !important;
     box-sizing: border-box !important;
+    color: #000000 !important;
     font-family: var(--font-serif) !important;
+    -webkit-font-smoothing: auto !important;
+    -moz-osx-font-smoothing: auto !important;
+    font-synthesis-weight: auto;
     page-break-after: always !important;
     break-after: page !important;
   }

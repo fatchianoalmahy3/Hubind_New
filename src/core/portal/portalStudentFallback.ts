@@ -1,9 +1,16 @@
 import { GoogleDriveSheetService } from '../GoogleDriveSheetService';
+import { GoogleSheetClient } from '../GoogleSheetClient';
 import { generateJurusanCode } from '../utils/autoIdHelpers';
 import { getTodayWibDateTime } from '../utils/dateHelpers';
 import { validateGoogleMapsUrl } from '../utils/mapsHelpers';
 import { stripNisSymbols } from '../utils/nisHelpers';
 import { normalizeStr, pickField } from '../utils/rowFieldHelpers';
+import {
+  buildDigitalRaportVerificationData,
+  searchCertificateVerificationRecords,
+  type CertificateSearchMatch,
+  type DigitalRaportVerificationData,
+} from './portalRaportVerification';
 import {
   mapPublicDudiRows,
   mapPublicStudentRecord,
@@ -50,6 +57,110 @@ export async function directLookupStudentByNis(nis: string) {
     success: true,
     found: true,
     student: mapPublicStudentRecord(student),
+  };
+}
+
+export async function directVerifyDigitalRaport(params: {
+  nis?: string;
+  id?: string;
+}): Promise<{
+  success: boolean;
+  found: boolean;
+  message?: string;
+  data?: DigitalRaportVerificationData;
+}> {
+  const client = GoogleSheetClient.getInstance();
+  await client.initFromFirestore().catch(() => {});
+
+  const [plottingRows, siswaRows, dudiRows, monitoringRows, jurusanRows, guruRows, pengajuanRows] =
+    await Promise.all([
+      readSheetDirect('data_plotting', true).catch(() => [] as any[]),
+      readMasterSiswaDirect().catch(() => [] as any[]),
+      readSheetDirect('Master_DUDI', false).catch(() => [] as any[]),
+      readSheetDirect('Monitoring_5_Tahap', true).catch(() => [] as any[]),
+      readSheetDirect('Master_Jurusan', false).catch(() => [] as any[]),
+      readSheetDirect('Master_Guru_Pendamping', false).catch(() => [] as any[]),
+      readSheetDirect('Data_Pengajuan_PKL', false).catch(() => [] as any[]),
+    ]);
+
+  const data = buildDigitalRaportVerificationData({
+    nis: params.nis,
+    id: params.id,
+    plottingRows,
+    siswaRows,
+    dudiRows,
+    monitoringRows,
+    jurusanRows,
+    guruRows,
+    pengajuanRows,
+    activeYear: client.getActiveYear(),
+    raportCriteria: client.getRaportCriteria(),
+  });
+
+  if (!data) {
+    return {
+      success: true,
+      found: false,
+      message: 'Data Raport / Sertifikat PKL tidak ditemukan di Cloud Server.',
+    };
+  }
+
+  return {
+    success: true,
+    found: true,
+    data,
+  };
+}
+
+export async function directSearchCertificateVerification(query: string): Promise<{
+  success: boolean;
+  total: number;
+  results: CertificateSearchMatch[];
+  message?: string;
+}> {
+  const cleanQ = String(query || '').trim();
+  if (cleanQ.length < 2) {
+    return {
+      success: false,
+      total: 0,
+      results: [],
+      message: 'Masukkan minimal 2 karakter (NIS, Nama Siswa, No. Seri, No. Surat, atau QR).',
+    };
+  }
+
+  const client = GoogleSheetClient.getInstance();
+  await client.initFromFirestore().catch(() => {});
+
+  const [plottingRows, siswaRows, dudiRows, monitoringRows, jurusanRows, pengajuanRows, logSuratRows] =
+    await Promise.all([
+      readSheetDirect('data_plotting', true).catch(() => [] as any[]),
+      readMasterSiswaDirect().catch(() => [] as any[]),
+      readSheetDirect('Master_DUDI', false).catch(() => [] as any[]),
+      readSheetDirect('Monitoring_5_Tahap', true).catch(() => [] as any[]),
+      readSheetDirect('Master_Jurusan', false).catch(() => [] as any[]),
+      readSheetDirect('Data_Pengajuan_PKL', false).catch(() => [] as any[]),
+      readSheetDirect('Log_Penerbitan_Surat', false).catch(() => [] as any[]),
+    ]);
+
+  const results = searchCertificateVerificationRecords({
+    query: cleanQ,
+    plottingRows,
+    siswaRows,
+    dudiRows,
+    monitoringRows,
+    jurusanRows,
+    pengajuanRows,
+    logSuratRows,
+  });
+
+  return {
+    success: true,
+    total: results.length,
+    results,
+    message:
+      results.length > 0
+        ? `Ditemukan ${results.length} data sertifikat/raport PKL.`
+        : 'Tidak ditemukan data sertifikat/raport PKL yang sesuai.',
   };
 }
 

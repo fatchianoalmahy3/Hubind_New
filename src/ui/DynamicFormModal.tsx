@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { FieldConfig, ModuleMetadata } from '../core/types/metadata';
+import { FieldConfig, matchesFieldCondition, ModuleMetadata } from '../core/types/metadata';
 import { getModuleEntry } from '../core/moduleRegistry';
 import { useDynamicForm } from '../hooks/useDynamicForm';
 import { formatPerizinanDateRange, normalizeToIsoDate } from '../core/utils/dateHelpers';
@@ -157,8 +157,12 @@ export function DynamicFormModal<T extends Record<string, any>>({
 
       if (effectiveMeta?.syncPerizinanDateRange) {
         const startIso = normalizeToIsoDate(payload.tanggalMulaiIzin);
-        const isSd = payload.statusIzinOrtu === 'Surat Dokter (SD)';
-        const endIso = isSd ? normalizeToIsoDate(payload.tanggalSelesaiIzin) : '';
+        const allowsRange = new Set([
+          'Surat Dokter (SD)',
+          'Izin (I)',
+          'Izin dispensasi (ID)',
+        ]).has(String(payload.statusIzinOrtu || '').trim());
+        const endIso = allowsRange ? normalizeToIsoDate(payload.tanggalSelesaiIzin) : '';
         payload.tanggalMulaiIzin = startIso || '';
         payload.tanggalSelesaiIzin = endIso || '';
         payload.rentangTanggal = formatPerizinanDateRange(startIso, endIso, '');
@@ -233,7 +237,12 @@ export function DynamicFormModal<T extends Record<string, any>>({
         }
       }
 
-      if (effectiveMeta?.syncPerizinanDateRange && formValues.statusIzinOrtu === 'Surat Dokter (SD)') {
+      if (
+        effectiveMeta?.syncPerizinanDateRange &&
+        new Set(['Surat Dokter (SD)', 'Izin (I)', 'Izin dispensasi (ID)']).has(
+          String(formValues.statusIzinOrtu || '').trim()
+        )
+      ) {
         const startIso = normalizeToIsoDate(formValues.tanggalMulaiIzin);
         const endIso = normalizeToIsoDate(formValues.tanggalSelesaiIzin);
         if (startIso && endIso && endIso < startIso) {
@@ -335,18 +344,22 @@ export function DynamicFormModal<T extends Record<string, any>>({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {visibleFormFields.map((field) => {
                 const key = String(field.key);
-                if (field.visibleWhen && values[field.visibleWhen.field] !== field.visibleWhen.equals) {
+                if (
+                  field.visibleWhen &&
+                  !matchesFieldCondition(values[field.visibleWhen.field], field.visibleWhen)
+                ) {
                   return null;
                 }
 
                 const displayLabel =
-                  field.labelWhen && values[field.labelWhen.field] === field.labelWhen.equals
+                  field.labelWhen &&
+                  matchesFieldCondition(values[field.labelWhen.field], field.labelWhen)
                     ? field.labelWhen.label
                     : field.label;
 
                 const displayHelperText =
                   field.helperTextWhen &&
-                  values[field.helperTextWhen.field] === field.helperTextWhen.equals
+                  matchesFieldCondition(values[field.helperTextWhen.field], field.helperTextWhen)
                     ? field.helperTextWhen.helperText
                     : field.helperText;
 

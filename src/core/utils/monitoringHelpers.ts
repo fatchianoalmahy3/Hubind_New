@@ -28,9 +28,14 @@ export {
 
 export {
   type MonitoringVerificationStatus,
+  type VerificationStepState,
+  type VerificationStepRecord,
   type ResolvedMonitoringStagePolicy,
   normalizeMonitoringVerificationStatus,
   isStageFullyVerified,
+  formatVerificationStepValue,
+  parseVerificationStepValue,
+  buildPerStepVerificationUpdate,
   extractStageNumber,
   getStageValueByNumber,
   extractIssuedStageNumber,

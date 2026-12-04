@@ -1,60 +1,55 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   FileText,
   UserCheck,
   Lock,
   ArrowRight,
-  CheckCircle2,
-  Calendar,
   ChevronRight,
   AlertCircle,
   MapPin,
   Mail,
+  Award,
+  Search,
+  QrCode,
+  Loader2,
+  ShieldCheck,
 } from 'lucide-react';
 import { PublicPortalClient } from '../core/PublicPortalClient';
+import type { CertificateSearchMatch } from '../core/portal/portalRaportVerification';
+import { formatNisVisual } from '../core/utils/nisHelpers';
 
 interface PublicLandingPageProps {
   onOpenLogin: () => void;
   onOpenPengajuan: () => void;
   onOpenMonitoring: () => void;
+  onOpenCertificateVerify: (
+    nis: string,
+    idPenempatan?: string,
+    tab?: 'raport' | 'sertifikat'
+  ) => void;
   currentUser?: any;
   onGoToDashboard?: () => void;
   activeYear?: string;
 }
 
-const SERVICE_FLOW_STEPS = [
-  {
-    step: '01',
-    title: 'Ajukan PKL',
-    desc: 'Verifikasi NIS & pilih DUDI tujuan',
-  },
-  {
-    step: '02',
-    title: 'Validasi',
-    desc: 'Persetujuan Kakomli & Pokja Hubin',
-  },
-  {
-    step: '03',
-    title: 'Surat & Plotting',
-    desc: 'Penetapan pendamping & surat resmi',
-  },
-  {
-    step: '04',
-    title: 'Monitoring 8 Tahap',
-    desc: 'Absensi, 4 nilai DUDI, & sertifikat',
-  },
-] as const;
-
 export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
   onOpenLogin,
   onOpenPengajuan,
   onOpenMonitoring,
+  onOpenCertificateVerify,
   currentUser,
   onGoToDashboard,
   activeYear,
 }) => {
   const [liveYear, setLiveYear] = useState<string>(activeYear || '2026/2027');
   const [isPortalConfigured, setIsPortalConfigured] = useState<boolean>(true);
+
+  const [certQuery, setCertQuery] = useState('');
+  const [certSearching, setCertSearching] = useState(false);
+  const [certHasSearched, setCertHasSearched] = useState(false);
+  const [certError, setCertError] = useState<string | null>(null);
+  const [certResults, setCertResults] = useState<CertificateSearchMatch[]>([]);
+  const qrFileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (activeYear) {
@@ -74,8 +69,6 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
         // Keep current fallback display silently
       });
 
-    // Proactively warm public DUDI & Petugas caches + modal chunks in background
-    // so both mobile & desktop users see zero wait when opening any portal.
     const prewarm = () => {
       if (!active) return;
       PublicPortalClient.prefetchPublicPortal('student');
@@ -113,279 +106,400 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
     void import('./TeacherMonitoringPortal');
   };
 
+  const executeCertificateSearch = async (rawInput: string) => {
+    const cleanQ = rawInput.trim();
+    if (cleanQ.length < 2) {
+      setCertError(
+        'Masukkan minimal 2 karakter berupa NIS, Nama Siswa, No. Seri Blangko, No. Surat, atau tautan QR.'
+      );
+      setCertResults([]);
+      setCertHasSearched(false);
+      return;
+    }
+
+    setCertSearching(true);
+    setCertError(null);
+    try {
+      const res = await PublicPortalClient.searchCertificateVerification(cleanQ);
+      setCertHasSearched(true);
+      setCertResults(Array.isArray(res?.results) ? res.results : []);
+      if (!res?.success && res?.message) {
+        setCertError(res.message);
+      }
+    } catch (err: any) {
+      setCertHasSearched(true);
+      setCertResults([]);
+      setCertError(
+        err?.message || 'Gagal memeriksa data sertifikat di Cloud Server. Coba lagi sebentar.'
+      );
+    } finally {
+      setCertSearching(false);
+    }
+  };
+
+  const handleSearchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    void executeCertificateSearch(certQuery);
+  };
+
+  const handleQrImageSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    const Detector =
+      typeof window !== 'undefined' ? (window as any).BarcodeDetector : undefined;
+    if (!Detector) {
+      setCertError(
+        'Browser ini belum mendukung pemindaian QR dari gambar secara langsung. Silakan pindai QR lewat kamera HP lalu tempel tautannya di kolom pencarian.'
+      );
+      return;
+    }
+
+    try {
+      setCertError(null);
+      const detector = new Detector({ formats: ['qr_code'] });
+      const bitmap = await createImageBitmap(file);
+      const codes = await detector.detect(bitmap);
+      if (typeof bitmap.close === 'function') bitmap.close();
+      const rawValue = String(codes?.[0]?.rawValue || '').trim();
+      if (!rawValue) {
+        setCertError('QR Code tidak terbaca dari gambar tersebut. Pastikan gambar tajam dan jelas.');
+        return;
+      }
+      setCertQuery(rawValue);
+      await executeCertificateSearch(rawValue);
+    } catch {
+      setCertError('Gagal membaca gambar QR Code. Pastikan file berupa gambar QR yang jelas.');
+    }
+  };
+
+  const scrollToCekSertifikat = () => {
+    const el = document.getElementById('cek-sertifikat');
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
   return (
-    <div className="min-h-[100dvh] bg-slate-50 flex flex-col font-sans text-slate-800 selection:bg-blue-600 selection:text-white overflow-x-hidden">
-      {/* 1. Header: Mobile-safe, crisp contrast */}
-      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200/85 w-full">
-        <div className="max-w-6xl mx-auto px-3.5 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-3">
-          <a
-            href="#beranda"
-            className="flex items-center gap-2 sm:gap-2.5 min-w-0 shrink-0"
-          >
+    <div className="min-h-[100dvh] bg-slate-50/70 flex flex-col font-sans text-slate-800 selection:bg-[#1D4ED8] selection:text-white overflow-x-hidden">
+      {/* Clean Institutional Top Bar */}
+      <header className="sticky top-0 z-30 bg-white border-b border-slate-200 w-full">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-2.5 min-w-0 shrink-0">
             <img
               src="/assets/logo-hubind.png"
               alt="Logo Hubind SMK PGRI 2 Ponorogo"
-              className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl object-cover shadow-xs shrink-0 bg-[#0d2645]"
+              className="w-8 h-8 rounded-lg object-cover shrink-0 bg-[#0D2645]"
             />
-            <div className="leading-tight min-w-0">
-              <span className="block text-[13px] sm:text-base font-bold tracking-tight text-slate-900 whitespace-nowrap">
-                Hubind Sterida
-              </span>
-              <span className="hidden sm:block text-[11px] font-medium text-slate-500 whitespace-nowrap">
-                SMK PGRI 2 Ponorogo
-              </span>
-            </div>
-          </a>
+            <span className="text-[15px] sm:text-base font-bold tracking-tight text-[#0D2645] whitespace-nowrap">
+              Hubind Sterida
+            </span>
+          </div>
 
-          <nav className="hidden md:flex items-center gap-6 text-xs font-semibold text-slate-600 shrink-0">
-            <a href="#beranda" className="hover:text-blue-600 transition-colors whitespace-nowrap">
-              Beranda
-            </a>
-            <a href="#alur-layanan" className="hover:text-blue-600 transition-colors whitespace-nowrap">
-              Alur Layanan
-            </a>
-            <a href="#kontak" className="hover:text-blue-600 transition-colors whitespace-nowrap">
-              Kontak Hubin
-            </a>
-          </nav>
-
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={scrollToCekSertifikat}
+              className="h-9 px-3 text-xs font-semibold text-slate-700 hover:text-[#0D2645] bg-slate-100 hover:bg-slate-200/80 rounded-lg transition-colors hidden sm:inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <Award className="w-3.5 h-3.5 text-[#1D4ED8]" />
+              <span>Cek Sertifikat</span>
+            </button>
             {currentUser ? (
               <button
+                type="button"
                 onClick={onGoToDashboard}
-                className="min-h-[36px] sm:min-h-[38px] px-3 sm:px-4 py-1.5 text-xs font-bold text-white bg-blue-600 rounded-xl hover:bg-blue-700 transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer whitespace-nowrap"
+                className="h-9 px-3.5 text-xs font-semibold text-white bg-[#1D4ED8] rounded-lg hover:bg-[#1E40AF] transition-colors inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
               >
                 <span>Dashboard</span>
                 <ChevronRight className="w-3.5 h-3.5" />
               </button>
             ) : (
               <button
+                type="button"
                 onClick={onOpenLogin}
-                className="min-h-[36px] sm:min-h-[38px] px-2.5 sm:px-4 py-1.5 text-xs font-bold text-slate-800 bg-white border border-slate-300 rounded-xl hover:bg-slate-100 hover:border-slate-400 transition-colors flex items-center gap-1.5 shadow-2xs cursor-pointer whitespace-nowrap"
+                className="h-9 px-4 text-xs font-semibold text-white bg-[#0D2645] rounded-lg hover:bg-[#163862] transition-colors inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
               >
-                <Lock className="w-3.5 h-3.5 text-blue-600" />
-                <span className="hidden sm:inline">Login Pengelola</span>
-                <span className="sm:hidden">Login</span>
+                <Lock className="w-3.5 h-3.5 text-blue-200" />
+                <span>Login</span>
               </button>
             )}
           </div>
         </div>
       </header>
 
-      {/* 2. Hero + Main Portals */}
-      <main className="flex-1 bg-[radial-gradient(ellipse_at_top,_rgba(37,99,235,0.07),_transparent_58%)]">
-        <section
-          id="beranda"
-          className="pt-5 sm:pt-10 pb-6 sm:pb-8 px-4 sm:px-6 max-w-5xl mx-auto w-full"
-        >
-          <div className="text-center max-w-2xl mx-auto space-y-2.5 sm:space-y-3">
-            <div className="inline-flex items-center gap-2 text-[11px] sm:text-xs font-semibold text-slate-700 bg-white px-3 py-1.5 rounded-lg border border-slate-200/90 shadow-2xs max-w-full">
-              <Calendar className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-              <span className="truncate">
-                Tahun Ajaran <b className="text-slate-900 tabular-nums">{liveYear}</b> · Pokja Hubungan Industri
-              </span>
-            </div>
+      {/* Main Institutional Portal Section */}
+      <main className="flex-1 flex items-center py-10 sm:py-14 px-4 sm:px-6">
+        <section className="max-w-5xl mx-auto w-full space-y-8 sm:space-y-9">
+          <div className="max-w-3xl space-y-3.5">
+            <p className="text-[11px] sm:text-xs font-semibold tracking-wider text-[#0D2645] uppercase">
+              SMK PGRI 2 Ponorogo &middot; Pokja Hubin &middot; TA{' '}
+              <span className="tabular-nums font-bold">{liveYear}</span>
+            </p>
 
-            <h1 className="text-[22px] sm:text-3xl lg:text-4xl font-extrabold text-slate-900 tracking-tight leading-[1.25] [text-wrap:balance] max-w-xl sm:max-w-2xl mx-auto">
-              Portal Terpadu Praktek Kerja Lapangan &amp; Kemitraan DUDI
+            <h1 className="text-[28px] sm:text-4xl lg:text-[44px] font-extrabold text-slate-900 tracking-tight leading-[1.12] [text-wrap:balance]">
+              Portal Layanan Praktek Kerja Lapangan
             </h1>
 
+            <p className="text-sm sm:text-[15px] text-slate-600 leading-relaxed max-w-2xl">
+              Layanan resmi pengajuan penempatan PKL peserta didik, pelaporan monitoring industri guru pendamping, dan verifikasi keaslian sertifikat PKL.
+            </p>
+
             {!isPortalConfigured && (
-              <div className="pt-1 flex justify-center">
-                <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 font-medium">
-                  <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
-                  <span>Layanan Cloud Server publik sedang disiapkan oleh Admin Hubin.</span>
-                </div>
+              <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900 inline-flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                <span>Layanan Cloud Server publik sedang disiapkan oleh Admin Hubin.</span>
               </div>
             )}
           </div>
 
-          {/* 2 Dominant Action Portal Cards: 1 col full-width on smartphone, 2 cols on sm+ */}
-          <div className="mt-5 sm:mt-8 grid grid-cols-1 sm:grid-cols-2 gap-3.5 sm:gap-6">
-            {/* Portal Card 1: Pengajuan PKL Siswa */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5">
+            {/* Portal 1: Pengajuan Siswa */}
             <div
               onMouseEnter={handlePrefetchStudentPortal}
               onTouchStart={handlePrefetchStudentPortal}
-              className="bg-white rounded-2xl sm:rounded-3xl p-4 sm:p-6 border border-slate-200/95 shadow-xs hover:shadow-md hover:border-blue-300/80 transition-all flex flex-col justify-between group"
+              className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col justify-between gap-6 hover:border-[#1D4ED8]/60 transition-colors"
             >
-              <div className="space-y-3 sm:space-y-4">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl sm:rounded-2xl bg-blue-600 text-white flex items-center justify-center shadow-xs shrink-0">
-                    <FileText className="w-5 h-5 sm:w-6 sm:h-6" />
-                  </div>
-                  <span className="text-[11px] font-semibold text-blue-700 bg-blue-50 border border-blue-200/70 rounded-md px-2.5 py-1 whitespace-nowrap">
-                    Siapkan: NIS &amp; Link Maps
-                  </span>
-                </div>
-
-                <div className="space-y-1.5">
-                  <h2 className="text-base sm:text-xl font-bold text-slate-900 group-hover:text-blue-600 transition-colors leading-snug">
-                    Pengajuan PKL Siswa Mandiri
-                  </h2>
-                  <p className="text-xs sm:text-[13px] text-slate-600 leading-relaxed">
-                    Masukkan NIS untuk verifikasi data otomatis dari Cloud Server, lengkapi kontak wali, dan pilih DUDI mitra resmi sekolah.
-                  </p>
-                </div>
-
-                <div className="hidden sm:block space-y-2 pt-1 text-xs text-slate-500">
-                  <div className="flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                    <span>Cek biodata instan dengan memasukkan NIS resmi</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                    <span>Daftar kuota DUDI mitra aktif tahun {liveYear}</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                    <span>Bantuan koordinasi jika DUDI belum terdaftar</span>
-                  </div>
-                </div>
+              <div className="space-y-2.5">
+                <span className="inline-flex items-center gap-2 text-xs font-semibold text-[#1D4ED8]">
+                  <FileText className="w-4 h-4 shrink-0" />
+                  <span>Peserta Didik</span>
+                </span>
+                <h2 className="text-lg font-bold text-slate-900 leading-snug">
+                  Pengajuan PKL Mandiri
+                </h2>
+                <p className="text-xs sm:text-[13px] text-slate-600 leading-relaxed">
+                  Verifikasi biodata siswa melalui NIS dan ajukan pilihan mitra DUDI aktif tahun ajaran{' '}
+                  <span className="tabular-nums font-medium">{liveYear}</span>.
+                </p>
               </div>
 
-              <div className="pt-4 sm:pt-6">
-                <button
-                  type="button"
-                  onClick={onOpenPengajuan}
-                  onFocus={handlePrefetchStudentPortal}
-                  className="w-full min-h-[46px] py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm shadow-sm transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-[0.99]"
-                >
-                  <span>Ajukan PKL Mandiri</span>
-                  <ArrowRight className="w-4 h-4 shrink-0" />
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={onOpenPengajuan}
+                onFocus={handlePrefetchStudentPortal}
+                className="w-full h-10 px-4 rounded-lg bg-[#1D4ED8] hover:bg-[#1E40AF] text-white font-semibold text-xs sm:text-[13px] transition-colors inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
+              >
+                <span>Ajukan PKL Mandiri</span>
+                <ArrowRight className="w-4 h-4 shrink-0" />
+              </button>
             </div>
 
-            {/* Portal Card 2: Monitoring 1-8 Guru */}
+            {/* Portal 2: Monitoring Petugas */}
             <div
               onMouseEnter={handlePrefetchTeacherPortal}
               onTouchStart={handlePrefetchTeacherPortal}
-              className="bg-white rounded-2xl sm:rounded-3xl p-4 sm:p-6 border border-slate-200/95 shadow-xs hover:shadow-md hover:border-slate-300 transition-all flex flex-col justify-between group"
+              className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col justify-between gap-6 hover:border-[#0D2645]/60 transition-colors"
             >
-              <div className="space-y-3 sm:space-y-4">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl sm:rounded-2xl bg-slate-900 text-white flex items-center justify-center shadow-xs shrink-0">
-                    <UserCheck className="w-5 h-5 sm:w-6 sm:h-6" />
-                  </div>
-                  <span className="text-[11px] font-semibold text-slate-700 bg-slate-100 border border-slate-200 rounded-md px-2.5 py-1 whitespace-nowrap">
-                    Siapkan: PIN Petugas
-                  </span>
-                </div>
-
-                <div className="space-y-1.5">
-                  <h2 className="text-base sm:text-xl font-bold text-slate-900 group-hover:text-slate-700 transition-colors leading-snug">
-                    Portal Petugas Monitoring DUDI
-                  </h2>
-                  <p className="text-xs sm:text-[13px] text-slate-600 leading-relaxed">
-                    Pilih nama guru pendamping dan masukkan password verifikasi untuk mencatat monitoring 8 tahap serta 4 kategori nilai per DUDI binaan.
-                  </p>
-                </div>
-
-                <div className="hidden sm:block space-y-2 pt-1 text-xs text-slate-500">
-                  <div className="flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-slate-700 shrink-0" />
-                    <span>Langkah 1: Pilih Nama Petugas &amp; Verifikasi PIN</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-slate-700 shrink-0" />
-                    <span>Langkah 2: Pilih DUDI yang diampu oleh petugas</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-slate-700 shrink-0" />
-                    <span>Langkah 3: Input absensi &amp; nilai 4 kategori per siswa</span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="pt-4 sm:pt-6">
-                <button
-                  type="button"
-                  onClick={onOpenMonitoring}
-                  onFocus={handlePrefetchTeacherPortal}
-                  className="w-full min-h-[46px] py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs sm:text-sm shadow-sm transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-[0.99]"
-                >
-                  <span>Buka Portal Monitoring</span>
-                  <ArrowRight className="w-4 h-4 shrink-0" />
-                </button>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* 3. Alur Layanan PKL Terpadu (2x2 compact grid on mobile, 4 cols on desktop) */}
-        <section
-          id="alur-layanan"
-          className="pt-1 pb-8 sm:pb-12 px-4 sm:px-6 max-w-5xl mx-auto w-full"
-        >
-          <div className="flex items-center justify-between mb-3">
-            <h2 className="text-xs sm:text-sm font-bold text-slate-900 tracking-tight uppercase">
-              Alur Layanan PKL Terpadu
-            </h2>
-            <span className="text-[11px] font-medium text-slate-500">
-              4 Tahap Terstruktur
-            </span>
-          </div>
-
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5">
-            {SERVICE_FLOW_STEPS.map((item) => (
-              <div
-                key={item.step}
-                className="bg-white/95 rounded-xl sm:rounded-2xl border border-slate-200/90 p-3 sm:p-4 flex flex-col gap-1 shadow-2xs"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-mono font-bold text-blue-600 tabular-nums">
-                    {item.step}
-                  </span>
-                </div>
-                <div className="text-xs sm:text-sm font-bold text-slate-900 leading-snug">
-                  {item.title}
-                </div>
-                <p className="text-[11px] sm:text-xs text-slate-500 leading-snug">
-                  {item.desc}
+              <div className="space-y-2.5">
+                <span className="inline-flex items-center gap-2 text-xs font-semibold text-[#0D2645]">
+                  <UserCheck className="w-4 h-4 shrink-0" />
+                  <span>Guru Pendamping</span>
+                </span>
+                <h2 className="text-lg font-bold text-slate-900 leading-snug">
+                  Monitoring DUDI &amp; Penilaian
+                </h2>
+                <p className="text-xs sm:text-[13px] text-slate-600 leading-relaxed">
+                  Catat kehadiran, perkembangan bimbingan di DUDI binaan, dan input nilai PKL siswa.
                 </p>
               </div>
-            ))}
+
+              <button
+                type="button"
+                onClick={onOpenMonitoring}
+                onFocus={handlePrefetchTeacherPortal}
+                className="w-full h-10 px-4 rounded-lg bg-[#0D2645] hover:bg-[#163862] text-white font-semibold text-xs sm:text-[13px] transition-colors inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
+              >
+                <span>Buka Portal Monitoring</span>
+                <ArrowRight className="w-4 h-4 shrink-0" />
+              </button>
+            </div>
+          </div>
+
+          {/* Portal 3: Cek Keaslian Sertifikat & Raport PKL */}
+          <div
+            id="cek-sertifikat"
+            className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 space-y-4"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="space-y-1">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
+                  <ShieldCheck className="w-4 h-4 shrink-0" />
+                  <span>Verifikasi Publik Resmi</span>
+                </span>
+                <h2 className="text-base sm:text-lg font-bold text-slate-900 leading-snug">
+                  Cek Keaslian Sertifikat &amp; Raport PKL
+                </h2>
+                <p className="text-xs text-slate-600">
+                  Masukkan NIS, Nama Siswa, No. Seri Blangko, No. Surat, atau pindai QR Code dokumen untuk memeriksa keaslian data PKL dari Cloud Server.
+                </p>
+              </div>
+            </div>
+
+            <form
+              onSubmit={handleSearchSubmit}
+              className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5"
+            >
+              <div className="relative flex-1 min-w-0">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={certQuery}
+                  onChange={(e) => setCertQuery(e.target.value)}
+                  placeholder="Cari NIS, Nama Siswa, No. Surat, No. Seri Blangko, atau tautan QR..."
+                  className="w-full h-10 pl-9 pr-3 rounded-lg border border-slate-300 bg-white text-xs sm:text-[13px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#1D4ED8] focus:ring-2 focus:ring-[#1D4ED8]/15"
+                />
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                <input
+                  ref={qrFileInputRef}
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  onChange={handleQrImageSelected}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => qrFileInputRef.current?.click()}
+                  disabled={certSearching}
+                  title="Pilih foto/gambar QR Code untuk dipindai"
+                  className="h-10 px-3.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-50"
+                >
+                  <QrCode className="w-4 h-4 text-[#0D2645] shrink-0" />
+                  <span>Scan QR</span>
+                </button>
+
+                <button
+                  type="submit"
+                  disabled={certSearching}
+                  className="h-10 px-4 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-60"
+                >
+                  {certSearching ? (
+                    <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                  ) : (
+                    <Award className="w-4 h-4 shrink-0" />
+                  )}
+                  <span>{certSearching ? 'Mencari...' : 'Cek Sertifikat'}</span>
+                </button>
+              </div>
+            </form>
+
+            {certError && (
+              <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                <span>{certError}</span>
+              </div>
+            )}
+
+            {certHasSearched && !certError && certResults.length === 0 && (
+              <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-600">
+                Data sertifikat atau raport PKL dengan kata kunci{' '}
+                <b className="text-slate-800">&ldquo;{certQuery}&rdquo;</b> tidak ditemukan di Cloud Server.
+              </div>
+            )}
+
+            {certResults.length > 0 && (
+              <div className="divide-y divide-slate-200 border border-slate-200 rounded-lg overflow-hidden">
+                {certResults.map((item, idx) => (
+                  <div
+                    key={`${item.idPenempatan || item.nis}_${idx}`}
+                    className="p-3.5 sm:px-4 bg-white hover:bg-slate-50/70 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+                        <span className="text-sm font-bold text-slate-900 uppercase">
+                          {item.namaSiswa}
+                        </span>
+                        <span className="text-xs text-slate-500 tabular-nums">
+                          NIS {formatNisVisual(item.nis)}
+                        </span>
+                        <span className="text-xs text-slate-500">· {item.kelas}</span>
+                      </div>
+                      <div className="text-xs text-slate-600 truncate">
+                        {item.namaDudi}
+                        {item.noSeriBlangko ? ` · Seri: ${item.noSeriBlangko}` : ''}
+                        {item.nomorSurat ? ` · No. Surat: ${item.nomorSurat}` : ''}
+                      </div>
+                      <div className="text-[11px] text-slate-500 tabular-nums">
+                        Nilai Akhir PKL:{' '}
+                        <b className="text-emerald-700">
+                          {item.rataRata > 0 ? `${item.rataRata} (${item.predikat})` : 'Dalam Proses'}
+                        </b>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onOpenCertificateVerify(item.nis, item.idPenempatan, 'sertifikat')
+                        }
+                        className="h-8 px-3 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                      >
+                        <Award className="w-3.5 h-3.5 shrink-0" />
+                        <span>Lihat Sertifikat</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onOpenCertificateVerify(item.nis, item.idPenempatan, 'raport')
+                        }
+                        className="h-8 px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                      >
+                        <FileText className="w-3.5 h-3.5 shrink-0" />
+                        <span>Raport</span>
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </section>
       </main>
 
-      {/* 4. Footer with safe bottom padding for mobile browser toolbars */}
+      {/* Quiet Institutional Footer */}
       <footer
         id="kontak"
-        className="mt-auto bg-white border-t border-slate-200 pt-6 pb-[calc(2rem+env(safe-area-inset-bottom,0px))] sm:py-8 px-4 sm:px-6"
+        className="mt-auto bg-[#0D2645] text-slate-300 pt-6 pb-[calc(1.75rem+env(safe-area-inset-bottom,0px))] sm:py-7 px-4 sm:px-6 border-t border-[#163862]"
       >
-        <div className="max-w-5xl mx-auto flex flex-col md:flex-row items-start md:items-center justify-between gap-4 sm:gap-6 text-xs text-slate-500">
+        <div className="max-w-5xl mx-auto flex flex-col md:flex-row items-start md:items-center justify-between gap-4 text-xs">
           <div className="space-y-1.5">
-            <div className="font-bold text-slate-900 text-xs sm:text-sm">
-              SMK PGRI 2 Ponorogo · Pokja Hubungan Industri (Hubin)
+            <div className="font-bold text-white text-xs sm:text-sm">
+              SMK PGRI 2 Ponorogo &middot; Pokja Hubungan Industri (Hubin)
             </div>
-            <p className="flex items-start gap-1.5 leading-relaxed text-[11px] sm:text-xs">
+            <p className="flex items-start gap-1.5 leading-relaxed text-[11px] sm:text-xs text-slate-300">
               <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
               <span>
                 Jl. Soekarno - Hatta No. 94, Kertosari, Kec. Babadan, Kabupaten Ponorogo, Jawa Timur 63491
               </span>
             </p>
-            <p className="flex items-center gap-1.5 text-[11px] sm:text-xs">
+            <p className="flex items-center gap-1.5 text-[11px] sm:text-xs text-slate-300">
               <Mail className="w-3.5 h-3.5 text-slate-400 shrink-0" />
               <span>hubin@smkpgri2ponorogo.sch.id</span>
             </p>
           </div>
 
-          <div className="pt-2 md:pt-0 border-t border-slate-100 md:border-t-0 w-full md:w-auto flex items-center justify-between md:justify-end gap-4 shrink-0">
+          <div className="pt-3 md:pt-0 border-t border-white/10 md:border-t-0 w-full md:w-auto flex items-center justify-between md:justify-end gap-4 shrink-0">
             {currentUser ? (
               <button
+                type="button"
                 onClick={onGoToDashboard}
-                className="text-blue-600 font-bold hover:underline cursor-pointer"
+                className="text-blue-300 font-semibold hover:text-white hover:underline cursor-pointer whitespace-nowrap"
               >
-                Kembali ke Dashboard Pengelola
+                Dashboard
               </button>
             ) : (
               <button
+                type="button"
                 onClick={onOpenLogin}
-                className="text-slate-700 font-semibold hover:text-blue-600 inline-flex items-center gap-1.5 cursor-pointer py-1"
+                className="text-slate-200 font-semibold hover:text-white inline-flex items-center gap-1.5 cursor-pointer py-1 whitespace-nowrap"
               >
-                <Lock className="w-3.5 h-3.5" />
-                <span>Login Pengelola Sekolah</span>
+                <Lock className="w-3.5 h-3.5 text-blue-300" />
+                <span>Login</span>
               </button>
             )}
           </div>
@@ -394,3 +508,4 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
     </div>
   );
 };
+

@@ -7,13 +7,11 @@ import {
   AlertCircle,
   LogIn,
   KeyRound,
-  ChevronDown,
   ShieldCheck,
 } from 'lucide-react';
 import {
   LocalAccountAuthService,
   AdminSessionUser,
-  DEFAULT_ADMIN_ACCOUNTS,
 } from '../core/auth/LocalAccountAuthService';
 import { ToastManager } from '../core/ToastManager';
 
@@ -83,30 +81,30 @@ export const LoginModal: React.FC<LoginModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="bg-white rounded-3xl shadow-2xl border border-slate-200/90 w-full max-w-md max-h-[92vh] overflow-y-auto flex flex-col"
+        className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md max-h-[92vh] overflow-y-auto flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header Modal */}
-        <div className="px-5 sm:px-6 py-4 sm:py-5 border-b border-slate-100 flex items-center justify-between bg-slate-50/70 shrink-0">
+        <div className="px-5 sm:px-6 py-4 sm:py-5 border-b border-slate-200 flex items-center justify-between bg-slate-50 shrink-0">
           <div className="flex items-center gap-3">
             <img
               src="/assets/logo-hubind.png"
               alt="Logo Hubind SMK PGRI 2 Ponorogo"
-              className="w-10 h-10 rounded-2xl object-cover shadow-xs shrink-0 bg-[#0d2645]"
+              className="w-10 h-10 rounded-xl object-cover shrink-0 bg-[#0d2645]"
             />
             <div>
               <h2 className="text-sm sm:text-base font-bold text-slate-900">
                 Masuk Portal Pengelola
               </h2>
               <p className="text-[11px] sm:text-xs text-slate-500">
-                SMK PGRI 2 Ponorogo · Autentikasi Cloud Server
+                SMK PGRI 2 Ponorogo · Autentikasi Server Hubin
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="w-8 h-8 rounded-full hover:bg-slate-200/60 flex items-center justify-center text-slate-400 hover:text-slate-700 transition-colors cursor-pointer"
+            className="w-8 h-8 rounded-lg hover:bg-slate-200/60 flex items-center justify-center text-slate-400 hover:text-slate-700 transition-colors cursor-pointer"
             aria-label="Tutup modal login"
           >
             <X className="w-4 h-4" />
@@ -142,8 +140,8 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                   setUsername(e.target.value);
                   setErrorMsg('');
                 }}
-                placeholder="Masukkan username (contoh: hubin)"
-                className="w-full h-11 pl-10 pr-3.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 focus:bg-white transition-all"
+                placeholder="Masukkan username pengelola"
+                className="w-full h-11 pl-10 pr-3.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 focus:bg-white transition-all"
               />
             </div>
           </div>
@@ -168,7 +166,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                   setErrorMsg('');
                 }}
                 placeholder="Masukkan password"
-                className="w-full h-11 pl-10 pr-10 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 focus:bg-white transition-all"
+                className="w-full h-11 pl-10 pr-10 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 focus:bg-white transition-all"
               />
               <button
                 type="button"
@@ -184,49 +182,18 @@ export const LoginModal: React.FC<LoginModalProps> = ({
           <button
             type="submit"
             disabled={loading || !username.trim() || !password}
-            className="w-full h-11 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm shadow-sm transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 active:scale-[0.99]"
+            className="w-full h-11 px-4 rounded-xl bg-[#0D2645] hover:bg-[#163862] text-white font-semibold text-sm transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
           >
             <LogIn className="w-4 h-4" />
             <span>{loading ? 'Memverifikasi Akun...' : 'Masuk ke Dashboard'}</span>
           </button>
 
-          {/* Collapsible Default Accounts Helper */}
-          <details className="group rounded-2xl border border-slate-200 bg-slate-50/70 p-3 text-xs">
-            <summary className="flex items-center justify-between font-semibold text-slate-700 cursor-pointer select-none list-none">
-              <span className="inline-flex items-center gap-1.5">
-                <ShieldCheck className="w-4 h-4 text-blue-600" />
-                <span>Lihat Akun Default (6 Role)</span>
-              </span>
-              <ChevronDown className="w-4 h-4 text-slate-400 transition-transform group-open:rotate-180" />
-            </summary>
-
-            <div className="mt-3 space-y-1.5 pt-2.5 border-t border-slate-200/80">
-              <p className="text-[11px] text-slate-500 leading-relaxed mb-2">
-                Klik salah satu peran untuk mengisi otomatis. Seluruh username &amp; password dapat diubah di menu <b>Kelola Akun &amp; Password</b> setelah login.
-              </p>
-              {DEFAULT_ADMIN_ACCOUNTS.map((acc) => (
-                <button
-                  key={acc.id}
-                  type="button"
-                  onClick={() => {
-                    setUsername(acc.username);
-                    setPassword(acc.defaultPassword);
-                    setErrorMsg('');
-                  }}
-                  className="w-full px-3 py-2 rounded-xl bg-white hover:bg-blue-50/70 border border-slate-200 hover:border-blue-300 flex items-center justify-between text-left transition-colors cursor-pointer"
-                >
-                  <div>
-                    <span className="font-bold text-slate-900">{acc.role}</span>
-                    <span className="text-slate-400 mx-1.5">&middot;</span>
-                    <span className="font-mono text-blue-700 font-semibold">{acc.username}</span>
-                  </div>
-                  <span className="font-mono text-[11px] text-slate-600 bg-slate-100 px-2 py-0.5 rounded">
-                    {acc.defaultPassword}
-                  </span>
-                </button>
-              ))}
-            </div>
-          </details>
+          <div className="pt-2 border-t border-slate-100 flex items-start gap-2 text-[11px] text-slate-500 leading-relaxed">
+            <ShieldCheck className="w-4 h-4 text-[#0D2645] shrink-0 mt-0.5" />
+            <span>
+              Gunakan kredensial resmi peran Anda (SuperAdmin, Hubin, Kepsek, Waka, Pokja, atau Kakomli). Hubungi SuperAdmin bila memerlukan reset akun.
+            </span>
+          </div>
         </form>
 
         {/* Modal Footer Info */}

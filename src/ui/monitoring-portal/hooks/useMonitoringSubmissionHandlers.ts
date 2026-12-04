@@ -242,17 +242,28 @@ export function useMonitoringSubmissionHandlers(params: UseMonitoringSubmissionH
     updateGradeEditDraftFor(activeStudentKey, activeGradeEditDraft, patch);
   };
 
-  const handleSaveEditedGradesFor = async (stu: any, idx: number, stuKey: string) => {
+  const handleSaveEditedGradesFor = async (
+    stu: any,
+    idx: number,
+    stuKey: string,
+    overrideScores?: GradeScoresDraft
+  ) => {
     if (!stu || !stuKey || !selectedDudi || !isStudentEditableAtStage(stu, stuKey, activeStageNum)) {
       return;
     }
     const g = stu.submittedGradeSummary;
-    const draftScores = gradeEditDrafts[stuKey] || {
+    const draftScores = overrideScores || gradeEditDrafts[stuKey] || {
       nilaiK3lh: Number(g?.k3lh ?? 0) || 0,
       nilaiSoftskill: Number(g?.softskill ?? 0) || 0,
       nilaiKompetensiTeknis: Number(g?.teknis ?? 0) || 0,
       nilaiAlurBisnis: Number(g?.alurBisnis ?? 0) || 0,
     };
+    if (overrideScores) {
+      setGradeEditDrafts((prev) => ({
+        ...prev,
+        [stuKey]: overrideScores,
+      }));
+    }
     const scores = [
       draftScores.nilaiK3lh,
       draftScores.nilaiSoftskill,
@@ -313,7 +324,11 @@ export function useMonitoringSubmissionHandlers(params: UseMonitoringSubmissionH
         reportValidationError(res.message || 'Gagal menyimpan perubahan nilai ke Cloud Server.');
       }
     } catch (e: any) {
-      reportValidationError(e?.message || 'Gagal memperbarui nilai ke Cloud Server.');
+      const msg = e?.message || 'Gagal memperbarui nilai ke Cloud Server.';
+      if (msg.includes('kemungkinan sudah') && onSuccess) {
+        onSuccess();
+      }
+      reportValidationError(msg);
     } finally {
       setSavingGradeEdit(false);
     }
@@ -564,7 +579,11 @@ export function useMonitoringSubmissionHandlers(params: UseMonitoringSubmissionH
         reportValidationError(res.message || 'Gagal menyimpan validasi pengantaran ke Cloud Server.');
       }
     } catch (e: any) {
-      reportValidationError(e?.message || 'Periksa koneksi internet dan layanan Cloud Server.');
+      const msg = e?.message || 'Periksa koneksi internet dan layanan Cloud Server.';
+      if (msg.includes('kemungkinan sudah') && onSuccess) {
+        onSuccess();
+      }
+      reportValidationError(msg);
     } finally {
       setSubmitting(false);
     }
@@ -1046,7 +1065,11 @@ export function useMonitoringSubmissionHandlers(params: UseMonitoringSubmissionH
         reportValidationError(res.message || 'Gagal menyimpan data batch ke Cloud Server.');
       }
     } catch (e: any) {
-      reportValidationError(e?.message || 'Periksa koneksi internet dan layanan Cloud Server.');
+      const msg = e?.message || 'Periksa koneksi internet dan layanan Cloud Server.';
+      if (msg.includes('kemungkinan sudah') && onSuccess) {
+        onSuccess();
+      }
+      reportValidationError(msg);
     } finally {
       setSubmitting(false);
     }

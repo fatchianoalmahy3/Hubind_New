@@ -1,9 +1,10 @@
 import type { Express, Request, Response } from 'express';
 import { ALLOWED_ADMIN_SHEETS } from '../../src/core/constants/sheetResourceMap';
 import { GoogleDriveSheetService } from '../../src/core/GoogleDriveSheetService';
-import { getFirestoreWorkspaceConfig } from '../config/runtimeConfig';
+import { getFirestoreWorkspaceConfig, isServerlessRuntime } from '../config/runtimeConfig';
 import {
   ROLE_TITLE_MAP,
+  buildAdminSessionCookieHeader,
   fetchMasterAkunFromGasOrDefaults,
   hashPasswordServer,
   requireAdminAuth,
@@ -22,6 +23,11 @@ import {
 } from '../services/sheetsTransport';
 import { type GasWriteAction, PortalConfigError } from '../types';
 import { fetchWithTimeout, GAS_FETCH_TIMEOUT_MS, handlePortalError } from '../utils/httpHelpers';
+import {
+  checkDistributedRateLimit,
+  extractClientIp,
+  resetDistributedRateLimit,
+} from '../utils/rateLimiter';
 
 const SAFE_ROLLOVER_MASTER_SHEETS = new Set([
   'Master_Akun',
@@ -32,7 +38,62 @@ const SAFE_ROLLOVER_MASTER_SHEETS = new Set([
 ]);
 
 export function registerAdminRoutes(app: Express): void {
-  // Admin Login: Username + Password verified against Master_Akun in Spreadsheet (or defaults)
+  // Admin Session Check: Validates HttpOnly cookie or Bearer token and returns active user profile
+  app.get('/api/admin/session', async (req: Request, res: Response) => {
+    try {
+      const session = await requireAdminAuth(req);
+      const { accounts } = await fetchMasterAkunFromGasOrDefaults(false).catch(() => ({
+        accounts: [],
+      }));
+      const matched = accounts.find(
+        (a) => a.id === session.id || a.username.toLowerCase() === session.username.toLowerCase()
+      );
+      if (matched && matched.status === 'Nonaktif') {
+        res.setHeader('Set-Cookie', buildAdminSessionCookieHeader(req, '', 0));
+        return res.status(403).json({
+          success: false,
+          code: 'ACCOUNT_INACTIVE',
+          message: 'Akun sedang dinonaktifkan oleh Admin Hubin.',
+        });
+      }
+
+      const resolvedRole = matched?.role || session.role;
+      const resolvedName = matched?.namaLengkap || session.name || session.username;
+      const refreshedToken = signAdminSessionToken({
+        id: matched?.id || session.id,
+        username: matched?.username || session.username,
+        role: resolvedRole,
+        name: resolvedName,
+      });
+      res.setHeader('Set-Cookie', buildAdminSessionCookieHeader(req, refreshedToken, 86400));
+
+      return res.json({
+        success: true,
+        sessionType: 'cookie',
+        sessionToken: refreshedToken,
+        user: {
+          id: matched?.id || session.id,
+          username: matched?.username || session.username,
+          role: resolvedRole,
+          name: resolvedName,
+          title: matched?.jabatan || ROLE_TITLE_MAP[resolvedRole] || resolvedRole,
+          email: '',
+          identifier: matched?.username || session.username,
+          canManageSpreadsheet: resolvedRole === 'SuperAdmin',
+        },
+      });
+    } catch (err: any) {
+      handlePortalError(res, err);
+    }
+  });
+
+  // Admin Logout: Clears HttpOnly session cookie
+  app.post('/api/admin/logout', (req: Request, res: Response) => {
+    res.setHeader('Set-Cookie', buildAdminSessionCookieHeader(req, '', 0));
+    return res.json({ success: true });
+  });
+
+  // Admin Login: Username + Password verified against Master_Akun in Cloud Server (or defaults)
   app.post('/api/admin/login', async (req: Request, res: Response) => {
     try {
       const username = String(req.body?.username || '').trim().toLowerCase();
@@ -45,19 +106,30 @@ export function registerAdminRoutes(app: Express): void {
         });
       }
 
-      let { accounts } = await fetchMasterAkunFromGasOrDefaults(false);
+      const rateKey = `${extractClientIp(req)}::${username}`;
+      const limitCheck = await checkDistributedRateLimit('admin_login', rateKey, 10, 10 * 60 * 1000);
+      if (!limitCheck.allowed) {
+        return res.status(429).json({
+          success: false,
+          code: 'RATE_LIMITED',
+          message: `Terlalu banyak percobaan login. Silakan coba lagi dalam ${limitCheck.retryAfterSec} detik.`,
+        });
+      }
+
+      let { accounts, syncedToSheet } = await fetchMasterAkunFromGasOrDefaults(false);
       let matched = accounts.find((a) => a.username.toLowerCase() === username);
 
       if (!matched || !verifyPasswordServer(password, matched.passwordHash)) {
         const freshRes = await fetchMasterAkunFromGasOrDefaults(true);
         accounts = freshRes.accounts;
+        syncedToSheet = freshRes.syncedToSheet;
         matched = accounts.find((a) => a.username.toLowerCase() === username);
       }
 
       if (!matched) {
         return res.status(401).json({
           success: false,
-          message: `Username "${username}" tidak ditemukan.`,
+          message: 'Username atau Password tidak sesuai.',
         });
       }
 
@@ -71,8 +143,32 @@ export function registerAdminRoutes(app: Express): void {
       if (!verifyPasswordServer(password, matched.passwordHash)) {
         return res.status(401).json({
           success: false,
-          message: 'Password yang Anda masukkan tidak sesuai.',
+          message: 'Username atau Password tidak sesuai.',
         });
+      }
+
+      await resetDistributedRateLimit('admin_login', rateKey);
+
+      // Transparent background upgrade from legacy sha256$ to scrypt$ when Master_Akun is live
+      if (syncedToSheet && matched.passwordHash.startsWith('sha256$')) {
+        const upgradedHash = hashPasswordServer(password);
+        const upgradedRows = accounts.map((a) => ({
+          id: a.id,
+          ID: a.id,
+          Username: a.username,
+          Password_Hash: a.id === matched!.id ? upgradedHash : a.passwordHash,
+          Role: a.role,
+          Nama_Lengkap: a.namaLengkap,
+          Jabatan: a.jabatan,
+          Status: a.status,
+          Updated_At: a.id === matched!.id ? new Date().toISOString() : a.updatedAt || new Date().toISOString(),
+        }));
+        void writeLiveSheetViaGas('Master_Akun', 'SYNC_ALL', upgradedRows)
+          .then(async () => {
+            const cfg = await getFirestoreWorkspaceConfig();
+            if (cfg.spreadsheetId) invalidateSheetCacheEntry(cfg.spreadsheetId, 'Master_Akun');
+          })
+          .catch(() => {});
       }
 
       const sessionToken = signAdminSessionToken({
@@ -82,8 +178,11 @@ export function registerAdminRoutes(app: Express): void {
         name: matched.namaLengkap,
       });
 
+      res.setHeader('Set-Cookie', buildAdminSessionCookieHeader(req, sessionToken, 86400));
+
       return res.json({
         success: true,
+        sessionType: 'cookie',
         sessionToken,
         user: {
           id: matched.id,
@@ -129,10 +228,10 @@ export function registerAdminRoutes(app: Express): void {
       const body = req.body || {};
 
       if (Array.isArray(body.accounts)) {
-        if (session.role !== 'SuperAdmin' && body.accounts.length > 1) {
+        if (session.role !== 'SuperAdmin') {
           return res.status(403).json({
             success: false,
-            message: 'Hanya peran SuperAdmin yang dapat mengelola seluruh daftar akun.',
+            message: 'Hanya peran SuperAdmin yang dapat menyinkronkan seluruh daftar akun.',
           });
         }
         await writeLiveSheetViaGas('Master_Akun', 'SYNC_ALL', body.accounts);
@@ -518,13 +617,13 @@ export function registerAdminRoutes(app: Express): void {
           driveFolderUrl: cfg.driveFolderUrl || '',
           seedSheets,
         },
-        45_000
+        isServerlessRuntime ? 26_000 : 45_000
       );
 
       if (!gasResult?.spreadsheetId) {
         throw new PortalConfigError(
           'GAS_ROLLOVER_INCOMPLETE',
-          'Endpoint Cloud Server belum mengembalikan ID Spreadsheet baru. Pastikan skrip API GAS sudah diperbarui ke versi terbaru.',
+          'Endpoint Cloud Server belum mengembalikan ID Database baru. Pastikan skrip API Server sudah diperbarui ke versi terbaru.',
           502
         );
       }

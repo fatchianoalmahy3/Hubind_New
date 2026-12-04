@@ -131,16 +131,58 @@ interface BuiltRelationIndexes {
   guruActiveCountByName: Map<string, number>;
 }
 
+const EMPTY_SNAPSHOT_ARR: Array<Record<string, any>> = [];
+const MAX_RELATION_INDEX_CACHE = 4;
+
+interface CachedRelationIndexEntry {
+  siswaRows: Array<Record<string, any>>;
+  kelasRows: Array<Record<string, any>>;
+  jurusanRows: Array<Record<string, any>>;
+  dudiRows: Array<Record<string, any>>;
+  guruRows: Array<Record<string, any>>;
+  pengajuanRows: Array<Record<string, any>>;
+  placementRows: Array<Record<string, any>>;
+  hasSiswa: boolean;
+  hasPlacement: boolean;
+  indexes: BuiltRelationIndexes;
+}
+
+const relationIndexCache: CachedRelationIndexEntry[] = [];
+
 function buildRelationIndexes(maps: RelationSnapshotMaps): BuiltRelationIndexes {
+  const hasSiswaSnapshot = Array.isArray(maps.siswaRows);
+  const hasPlacementSnapshot = Array.isArray(maps.placementRows);
+  const sArr = hasSiswaSnapshot ? maps.siswaRows! : EMPTY_SNAPSHOT_ARR;
+  const kArr = Array.isArray(maps.kelasRows) ? maps.kelasRows : EMPTY_SNAPSHOT_ARR;
+  const jArr = Array.isArray(maps.jurusanRows) ? maps.jurusanRows : EMPTY_SNAPSHOT_ARR;
+  const dArr = Array.isArray(maps.dudiRows) ? maps.dudiRows : EMPTY_SNAPSHOT_ARR;
+  const gArr = Array.isArray(maps.guruRows) ? maps.guruRows : EMPTY_SNAPSHOT_ARR;
+  const pgArr = Array.isArray(maps.pengajuanRows) ? maps.pengajuanRows : EMPTY_SNAPSHOT_ARR;
+  const plArr = hasPlacementSnapshot ? maps.placementRows! : EMPTY_SNAPSHOT_ARR;
+
+  for (let i = 0; i < relationIndexCache.length; i += 1) {
+    const c = relationIndexCache[i];
+    if (
+      c.siswaRows === sArr &&
+      c.kelasRows === kArr &&
+      c.jurusanRows === jArr &&
+      c.dudiRows === dArr &&
+      c.guruRows === gArr &&
+      c.pengajuanRows === pgArr &&
+      c.placementRows === plArr &&
+      c.hasSiswa === hasSiswaSnapshot &&
+      c.hasPlacement === hasPlacementSnapshot
+    ) {
+      return c.indexes;
+    }
+  }
+
   const siswaByDigits = new Map<string, Record<string, any>>();
   const siswaByRaw = new Map<string, Record<string, any>>();
   const kelasCountByNorm = new Map<string, number>();
   const kelasCountByAlnum = new Map<string, number>();
   const jurusanTotalByCode = new Map<string, number>();
   const jurusanRegisteredByCode = new Map<string, number>();
-
-  const hasSiswaSnapshot = Array.isArray(maps.siswaRows);
-  const hasPlacementSnapshot = Array.isArray(maps.placementRows);
 
   const jurusanCodeLookup = new Map<string, string>();
   const jurusanNameByKey = new Map<string, string>();
@@ -269,7 +311,7 @@ function buildRelationIndexes(maps: RelationSnapshotMaps): BuiltRelationIndexes 
     }
   }
 
-  return {
+  const built: BuiltRelationIndexes = {
     siswaByDigits,
     siswaByRaw,
     dudiById,
@@ -290,6 +332,24 @@ function buildRelationIndexes(maps: RelationSnapshotMaps): BuiltRelationIndexes 
     guruActiveCountById,
     guruActiveCountByName,
   };
+
+  relationIndexCache.unshift({
+    siswaRows: sArr,
+    kelasRows: kArr,
+    jurusanRows: jArr,
+    dudiRows: dArr,
+    guruRows: gArr,
+    pengajuanRows: pgArr,
+    placementRows: plArr,
+    hasSiswa: hasSiswaSnapshot,
+    hasPlacement: hasPlacementSnapshot,
+    indexes: built,
+  });
+  if (relationIndexCache.length > MAX_RELATION_INDEX_CACHE) {
+    relationIndexCache.length = MAX_RELATION_INDEX_CACHE;
+  }
+
+  return built;
 }
 
 function enrichRecordWithIndexes<T extends Record<string, any>>(
@@ -419,6 +479,7 @@ function enrichRecordWithIndexes<T extends Record<string, any>>(
 
   if (student) {
     if (student.nama) out.namaSiswa = student.nama;
+    if (student.nisn) out.nisn = String(student.nisn).trim();
     if (student.kelas) out.kelas = student.kelas;
     const resolvedJur = resolveJurusan(student.idJurusan || student.jurusan);
     if (resolvedJur) out.jurusan = resolvedJur;
@@ -456,6 +517,13 @@ function enrichRecordWithIndexes<T extends Record<string, any>>(
         out.namaDudi = latestDudiName;
         out.dudiTujuan = latestDudiName;
       }
+      if (dudi.namaPic && String(dudi.namaPic).trim() !== '-') {
+        out.namaPic = dudi.namaPic;
+      }
+      if (dudi.namaPemimpin && String(dudi.namaPemimpin).trim() !== '-') {
+        out.namaPemimpin = dudi.namaPemimpin;
+      }
+      out.metodeTtdDudi = dudi.metodeTtdDudi || 'QR Code Digital';
     } else if (
       sheetName === 'Data_Perizinan_PKL' ||
       sheetName === 'Monitoring_5_Tahap' ||
@@ -463,15 +531,16 @@ function enrichRecordWithIndexes<T extends Record<string, any>>(
     ) {
       if (latestDudiName) out.dudiTujuan = latestDudiName;
       if (dudi.alamat && String(dudi.alamat).trim() !== '-') out.alamatDudi = dudi.alamat;
+      if (dudi.namaPic && String(dudi.namaPic).trim() !== '-') {
+        out.namaPic = dudi.namaPic;
+      }
+      out.metodeTtdDudi = dudi.metodeTtdDudi || 'QR Code Digital';
       if (sheetName === 'Data_Pengajuan_PKL') {
         if (dudi.bidangKeahlian && String(dudi.bidangKeahlian).trim() !== '-') {
           out.bidangPekerjaan = dudi.bidangKeahlian;
         }
         if (dudi.namaPemimpin && String(dudi.namaPemimpin).trim() !== '-') {
           out.namaPemimpin = dudi.namaPemimpin;
-        }
-        if (dudi.namaPic && String(dudi.namaPic).trim() !== '-') {
-          out.namaPic = dudi.namaPic;
         }
         const latestTelp = String(dudi.noTelpDudi || dudi.kontakPic || '').trim();
         if (latestTelp && latestTelp !== '-') out.noTelpDudi = latestTelp;

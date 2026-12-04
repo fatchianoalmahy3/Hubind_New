@@ -91,6 +91,18 @@ export const SiswaMetadata: ModuleMetadata<Siswa> = {
       helperText: 'Ketik angka saja (11 atau 12 digit); pemisah / otomatis tampil.',
     },
     {
+      key: 'nisn',
+      label: 'NISN',
+      type: 'text',
+      isTableColumn: true,
+      isFormInput: true,
+      isFilterable: false,
+      isSearchable: true,
+      isSortable: true,
+      placeholder: '10 digit NISN (contoh: 0095297946)',
+      helperText: 'Nomor Induk Siswa Nasional untuk cetak Raport PKL resmi',
+    },
+    {
       key: 'nik',
       label: 'NIK',
       type: 'text',

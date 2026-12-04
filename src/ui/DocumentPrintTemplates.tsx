@@ -10,6 +10,12 @@ import {
   normalizeSignatureSvgPath,
   parseRangePair,
 } from '../core/utils/monitoringHelpers';
+import { buildOfficialQrSignaturePayload } from '../core/utils/raportCriteriaHelpers';
+import { QrCodeSvg } from './QrCodeSvg';
+import {
+  buildOfficialDocumentId,
+  OfficialDocumentFooter,
+} from './OfficialDocumentFooter';
 
 export interface BundleStudentItem {
   nis: string;
@@ -136,15 +142,15 @@ export const SuratTugas0708Sheet: React.FC<SuratTugas0708Props> = ({
 
   const renderCheckBox = (filled: boolean) => (
     <span
-      className={`inline-block w-5 h-3 border border-slate-900 rounded-[2px] align-middle shrink-0 ${
-        filled ? 'bg-slate-950' : 'bg-white'
+      className={`inline-block w-5 h-3 border border-black rounded-[2px] align-middle shrink-0 ${
+        filled ? 'bg-black' : 'bg-white'
       }`}
       aria-label={filled ? 'Terpilih' : 'Tidak terpilih'}
     />
   );
 
   return (
-    <table className="hubin-doc-shell font-serif text-slate-950 text-[12pt] leading-[1.3]">
+    <table className="hubin-doc-shell font-serif text-black text-[12pt] leading-[1.3]">
       <tbody>
         <tr>
           <td>
@@ -167,7 +173,7 @@ export const SuratTugas0708Sheet: React.FC<SuratTugas0708Props> = ({
                 <tr>
                   <td className="w-28 py-0.5 align-top">Nama</td>
                   <td className="w-4 py-0.5 align-top">:</td>
-                  <td className="py-0.5 font-semibold">{kepalaSekolah || '.........................................'}</td>
+                  <td className="py-0.5 font-bold">{kepalaSekolah || '.........................................'}</td>
                 </tr>
                 <tr>
                   <td className="py-0.5 align-top">Jabatan</td>
@@ -286,8 +292,19 @@ export const SuratTugas0708Sheet: React.FC<SuratTugas0708Props> = ({
           <div className="text-center pt-2 text-[12pt] print-avoid-break">
             <div>Mengetahui,</div>
             <div>Pimpinan / Direktur</div>
-            <div className="text-[11pt] text-slate-700 mt-0.5">{namaDudi}</div>
-            <div className="h-12" />
+            <div className="text-[11pt] text-black mt-0.5">{namaDudi}</div>
+            <div className="py-1.5 flex justify-center">
+              <QrCodeSvg
+                value={buildOfficialQrSignaturePayload({
+                  docTitle: 'SURAT TUGAS MONITORING',
+                  nomorSurat,
+                  signerName: namaPemimpinDudi || 'Pimpinan DUDI',
+                  signerTitle: 'Pimpinan / Direktur DUDI',
+                  dudiName: namaDudi,
+                })}
+                size={56}
+              />
+            </div>
             <div className="font-bold underline">
               {namaPemimpinDudi && namaPemimpinDudi !== '-'
                 ? namaPemimpinDudi
@@ -302,17 +319,14 @@ export const SuratTugas0708Sheet: React.FC<SuratTugas0708Props> = ({
       <tfoot>
         <tr>
           <td>
-            <div className="pt-3 mt-2 space-y-1.5 px-1">
-              <div className="text-[10.5pt]">
-                NB : Surat Tugas harap dikembalikan ke Waka Hubungan Industri selambat-lambatnya 2 minggu setelah surat di terbitkan
-              </div>
-              <div className="flex items-end justify-between text-[9.5pt] font-serif text-slate-600 border-t border-slate-300 pt-1">
-                <div>Format : 07 . 08</div>
-                <div className="text-right leading-tight">
-                  <div>Halaman 1 dari 1</div>
-                  <div>Revisi : 11/11/2026</div>
-                </div>
-              </div>
+            <div className="pt-2 mt-1.5 px-1">
+              <OfficialDocumentFooter
+                documentId={buildOfficialDocumentId('0708', nomorSurat, tahapNum, namaDudi, namaGuru)}
+                docCode="Format : 07 . 08"
+                revisionText="Revisi : 11/11/2026"
+                note="NB : Surat Tugas harap dikembalikan ke Waka Hubungan Industri selambat-lambatnya 2 minggu setelah surat diterbitkan"
+                compact
+              />
             </div>
           </td>
         </tr>
@@ -414,8 +428,8 @@ export const LembarMonitoring0701Sheet: React.FC<LembarMonitoring0701Props> = ({
       .join('; ');
 
   return (
-    <div className="hubin-doc-flow hubin-monitoring-sheet font-serif text-slate-950 text-[10pt] leading-[1.22] space-y-2.5">
-      <div className="border-b-2 border-slate-900 pb-2 flex items-center gap-3">
+    <div className="hubin-doc-flow hubin-monitoring-sheet font-serif text-black text-[10pt] leading-[1.22] space-y-2.5">
+      <div className="border-b-2 border-black pb-2 flex items-center gap-3">
         <div className="w-20 h-20 shrink-0 flex items-center justify-center">
           <img
             src="/assets/logo-smk-pgri2.png"
@@ -483,12 +497,12 @@ export const LembarMonitoring0701Sheet: React.FC<LembarMonitoring0701Props> = ({
             <tr>
               <td className="w-36 py-[1px]">1. Hari Kerja</td>
               <td className="w-3 py-[1px]">:</td>
-              <td className="py-[1px] font-medium">{hariDisplay}</td>
+              <td className="py-[1px] font-normal">{hariDisplay}</td>
             </tr>
             <tr>
               <td className="py-[1px]">2. Jam Kerja</td>
               <td className="py-[1px]">:</td>
-              <td className="py-[1px] font-medium">{jamDisplay}</td>
+              <td className="py-[1px] font-normal">{jamDisplay}</td>
             </tr>
           </tbody>
         </table>
@@ -497,40 +511,40 @@ export const LembarMonitoring0701Sheet: React.FC<LembarMonitoring0701Props> = ({
       {/* 3. Presensi Siswa */}
       <div>
         <div className="font-bold mb-0.5">3. Presensi Siswa :</div>
-          <table className="w-full border-collapse border border-slate-900 text-[9pt]">
+          <table className="w-full border-collapse border border-black text-[9pt]">
             <thead>
               <tr className="bg-slate-100">
-                <th rowSpan={2} className="border border-slate-900 px-1 py-0.5 w-6 text-center">
+                <th rowSpan={2} className="border border-black px-1 py-0.5 w-6 text-center">
                   No
                 </th>
-                <th rowSpan={2} className="border border-slate-900 px-1.5 py-0.5 text-left">
+                <th rowSpan={2} className="border border-black px-1.5 py-0.5 text-left">
                   Nama Siswa
                 </th>
-                <th colSpan={3} className="border border-slate-900 px-1 py-0.5 text-center leading-tight">
+                <th colSpan={3} className="border border-black px-1 py-0.5 text-center leading-tight">
                   Monitor<br />
                   Tgl {monitorTglDisplay}
                 </th>
-                <th colSpan={3} className="border border-slate-900 px-1 py-0.5 text-center leading-tight">
+                <th colSpan={3} className="border border-black px-1 py-0.5 text-center leading-tight">
                   Chek List<br />
                   Buku Laporan
                 </th>
-                <th colSpan={3} className="border border-slate-900 px-1 py-0.5 text-center leading-tight">
+                <th colSpan={3} className="border border-black px-1 py-0.5 text-center leading-tight">
                   Aktivitas Siswa
                 </th>
-                <th rowSpan={2} className="border border-slate-900 px-1 py-0.5 w-24 text-center leading-tight">
+                <th rowSpan={2} className="border border-black px-1 py-0.5 w-24 text-center leading-tight">
                   Tanda Tangan Siswa
                 </th>
               </tr>
               <tr className="bg-slate-50">
-                <th className="border border-slate-900 px-1 py-[1px] w-5 text-center">S</th>
-                <th className="border border-slate-900 px-1 py-[1px] w-5 text-center">I</th>
-                <th className="border border-slate-900 px-1 py-[1px] w-5 text-center">A</th>
-                <th className="border border-slate-900 px-0.5 py-[1px] w-7 text-center">BLM</th>
-                <th className="border border-slate-900 px-0.5 py-[1px] w-7 text-center">SDH</th>
-                <th className="border border-slate-900 px-0.5 py-[1px] w-7 text-center">TDK</th>
-                <th className="border border-slate-900 px-0.5 py-[1px] w-8 text-center">DP</th>
-                <th className="border border-slate-900 px-0.5 py-[1px] w-8 text-center">MT</th>
-                <th className="border border-slate-900 px-0.5 py-[1px] w-8 text-center">KRT</th>
+                <th className="border border-black px-1 py-[1px] w-5 text-center">S</th>
+                <th className="border border-black px-1 py-[1px] w-5 text-center">I</th>
+                <th className="border border-black px-1 py-[1px] w-5 text-center">A</th>
+                <th className="border border-black px-0.5 py-[1px] w-7 text-center">BLM</th>
+                <th className="border border-black px-0.5 py-[1px] w-7 text-center">SDH</th>
+                <th className="border border-black px-0.5 py-[1px] w-7 text-center">TDK</th>
+                <th className="border border-black px-0.5 py-[1px] w-8 text-center">DP</th>
+                <th className="border border-black px-0.5 py-[1px] w-8 text-center">MT</th>
+                <th className="border border-black px-0.5 py-[1px] w-8 text-center">KRT</th>
               </tr>
             </thead>
             <tbody>
@@ -538,42 +552,42 @@ export const LembarMonitoring0701Sheet: React.FC<LembarMonitoring0701Props> = ({
                 const sig = normalizeSignatureSvgPath(stu.ttdSiswa);
                 return (
                   <tr key={`${stu.nis || 'row'}_${idx}`}>
-                    <td className="border border-slate-900 px-1 py-0.5 text-center">{idx + 1}</td>
-                    <td className="border border-slate-900 px-1.5 py-0.5 font-semibold">{stu.namaSiswa}</td>
-                    <td className="border border-slate-900 px-1 py-0.5 text-center tabular-nums">
+                    <td className="border border-black px-1 py-0.5 text-center">{idx + 1}</td>
+                    <td className="border border-black px-1.5 py-0.5 font-bold">{stu.namaSiswa}</td>
+                    <td className="border border-black px-1 py-0.5 text-center tabular-nums">
                       {stu.hasStageLog ? stu.sakit ?? 0 : ''}
                     </td>
-                    <td className="border border-slate-900 px-1 py-0.5 text-center tabular-nums">
+                    <td className="border border-black px-1 py-0.5 text-center tabular-nums">
                       {stu.hasStageLog ? stu.izin ?? 0 : ''}
                     </td>
-                    <td className="border border-slate-900 px-1 py-0.5 text-center tabular-nums">
+                    <td className="border border-black px-1 py-0.5 text-center tabular-nums">
                       {stu.hasStageLog ? stu.alpha ?? 0 : ''}
                     </td>
-                    <td className="border border-slate-900 px-0.5 py-0.5 text-center font-bold">
+                    <td className="border border-black px-0.5 py-0.5 text-center font-bold">
                       {stu.bukuLaporan === 'BLM' ? '✓' : ''}
                     </td>
-                    <td className="border border-slate-900 px-0.5 py-0.5 text-center font-bold">
+                    <td className="border border-black px-0.5 py-0.5 text-center font-bold">
                       {stu.bukuLaporan === 'SDH' ? '✓' : ''}
                     </td>
-                    <td className="border border-slate-900 px-0.5 py-0.5 text-center font-bold">
+                    <td className="border border-black px-0.5 py-0.5 text-center font-bold">
                       {stu.bukuLaporan === 'TDK' ? '✓' : ''}
                     </td>
-                    <td className="border border-slate-900 px-0.5 py-0.5 text-center text-[7.5pt] font-semibold">
+                    <td className="border border-black px-0.5 py-0.5 text-center text-[7.5pt] font-normal">
                       {stu.dp || ''}
                     </td>
-                    <td className="border border-slate-900 px-0.5 py-0.5 text-center text-[7.5pt] font-semibold">
+                    <td className="border border-black px-0.5 py-0.5 text-center text-[7.5pt] font-normal">
                       {stu.mt || ''}
                     </td>
-                    <td className="border border-slate-900 px-0.5 py-0.5 text-center text-[7.5pt] font-semibold">
+                    <td className="border border-black px-0.5 py-0.5 text-center text-[7.5pt] font-normal">
                       {stu.krt || ''}
                     </td>
-                    <td className="border border-slate-900 px-1 py-0.5 h-7 text-center align-middle">
+                    <td className="border border-black px-1 py-0.5 h-7 text-center align-middle">
                       {sig ? (
                         <svg viewBox={sig.viewBox} className="w-20 h-6 mx-auto">
                           <path
                             d={sig.pathD}
                             fill="none"
-                            stroke="#0f172a"
+                            stroke="#000000"
                             strokeWidth="2.2"
                             strokeLinecap="round"
                             strokeLinejoin="round"
@@ -586,7 +600,7 @@ export const LembarMonitoring0701Sheet: React.FC<LembarMonitoring0701Props> = ({
               })}
             </tbody>
           </table>
-        <div className="text-[8.5pt] text-slate-700 mt-1 leading-tight space-y-0.5">
+        <div className="text-[8.5pt] text-black mt-1 leading-tight space-y-0.5">
           <div>
             <b>KET:</b> BLM : Belum Selesai Mengerjakan &nbsp;|&nbsp; SDH : Sudah Dikerjakan &nbsp;|&nbsp; TDK : Tidak Mengerjakan atau Tertinggal
           </div>
@@ -605,7 +619,7 @@ export const LembarMonitoring0701Sheet: React.FC<LembarMonitoring0701Props> = ({
             <div key={idx}>
               {idx + 1}.{' '}
               {resolvedKompetensi[idx] ? (
-                <span className="font-medium">{resolvedKompetensi[idx]}</span>
+                <span className="font-normal">{resolvedKompetensi[idx]}</span>
               ) : (
                 '..................................................................................................................'
               )}
@@ -617,14 +631,14 @@ export const LembarMonitoring0701Sheet: React.FC<LembarMonitoring0701Props> = ({
       {/* 5. Keadaan Bengkel */}
       <div className="print-avoid-break">
         <div className="font-bold mb-0.5">5. Keadaan Bengkel</div>
-        <table className="w-full border-collapse border border-slate-900 text-[9.5pt]">
+        <table className="w-full border-collapse border border-black text-[9.5pt]">
           <thead>
             <tr className="bg-slate-100">
-              <th className="border border-slate-900 px-1 py-0.5 w-7 text-center">No</th>
-              <th className="border border-slate-900 px-1.5 py-0.5 text-left">Aspek Penilaian</th>
-              <th className="border border-slate-900 px-1 py-0.5 text-center w-36">Baik / Sesuai / Layak</th>
-              <th className="border border-slate-900 px-1 py-0.5 text-center w-20">Cukup</th>
-              <th className="border border-slate-900 px-1 py-0.5 text-center w-36">Kurang / Tidak Sesuai</th>
+              <th className="border border-black px-1 py-0.5 w-7 text-center">No</th>
+              <th className="border border-black px-1.5 py-0.5 text-left">Aspek Penilaian</th>
+              <th className="border border-black px-1 py-0.5 text-center w-36">Baik / Sesuai / Layak</th>
+              <th className="border border-black px-1 py-0.5 text-center w-20">Cukup</th>
+              <th className="border border-black px-1 py-0.5 text-center w-36">Kurang / Tidak Sesuai</th>
             </tr>
           </thead>
           <tbody>
@@ -632,15 +646,15 @@ export const LembarMonitoring0701Sheet: React.FC<LembarMonitoring0701Props> = ({
               const val = resolvedBengkel?.[aspek.key] || '';
               return (
                 <tr key={aspek.key}>
-                  <td className="border border-slate-900 px-1 py-0.5 text-center">{i + 1}</td>
-                  <td className="border border-slate-900 px-1.5 py-0.5">{aspek.label}</td>
-                  <td className="border border-slate-900 px-1 py-0.5 text-center text-[11pt] leading-none">
+                  <td className="border border-black px-1 py-0.5 text-center">{i + 1}</td>
+                  <td className="border border-black px-1.5 py-0.5">{aspek.label}</td>
+                  <td className="border border-black px-1 py-0.5 text-center text-[11pt] leading-none">
                     {val === 'Baik' ? '☑' : '☐'}
                   </td>
-                  <td className="border border-slate-900 px-1 py-0.5 text-center text-[11pt] leading-none">
+                  <td className="border border-black px-1 py-0.5 text-center text-[11pt] leading-none">
                     {val === 'Cukup' ? '☑' : '☐'}
                   </td>
-                  <td className="border border-slate-900 px-1 py-0.5 text-center text-[11pt] leading-none">
+                  <td className="border border-black px-1 py-0.5 text-center text-[11pt] leading-none">
                     {val === 'Kurang' ? '☑' : '☐'}
                   </td>
                 </tr>
@@ -655,19 +669,19 @@ export const LembarMonitoring0701Sheet: React.FC<LembarMonitoring0701Props> = ({
         <div className="col-span-7 space-y-1">
           <div className="font-bold">Catatan Lain :</div>
           {resolvedCatatan ? (
-            <div className="text-[9.5pt] leading-snug border-b border-dotted border-slate-700 pb-0.5 min-h-[2rem]">
+            <div className="text-[9.5pt] leading-snug border-b border-dotted border-black pb-0.5 min-h-[2rem]">
               {resolvedCatatan}
             </div>
           ) : (
             <>
-              <div className="border-b border-dotted border-slate-700 h-4" />
-              <div className="border-b border-dotted border-slate-700 h-4" />
+              <div className="border-b border-dotted border-black h-4" />
+              <div className="border-b border-dotted border-black h-4" />
             </>
           )}
         </div>
         <div className="col-span-5 text-center">
           <div>Ponorogo, {tanggalSurat || '..... / ..... / 2026'}</div>
-          <div className="font-semibold">Petugas Monitoring</div>
+          <div className="font-bold">Petugas Monitoring</div>
           <div className="h-10" />
           <div className="font-bold underline">
             {namaPetugas && namaPetugas !== '-' ? namaPetugas : '........................................'}
@@ -676,11 +690,13 @@ export const LembarMonitoring0701Sheet: React.FC<LembarMonitoring0701Props> = ({
       </div>
 
       {/* Format Footer — mengikuti urutan langsung di bawah Catatan & TTD */}
-      <div className="pt-2 print-avoid-break">
-        <div className="flex items-center justify-between text-[9pt] font-serif text-slate-600 border-t border-slate-400 pt-1">
-          <div>Format : 07 . 01</div>
-          <div>Revisi : 11/11/2026</div>
-        </div>
+      <div className="pt-1.5">
+        <OfficialDocumentFooter
+          documentId={buildOfficialDocumentId('0701', activeYear, tahapNum, namaBengkel, namaPetugas)}
+          docCode="Format : 07 . 01"
+          revisionText="Revisi : 11/11/2026"
+          compact
+        />
       </div>
     </div>
   );
@@ -702,12 +718,12 @@ export const LembarPenilaianKurmerSheet: React.FC<LembarPenilaianKurmerProps> = 
   namaPembimbingDudi,
 }) => {
   return (
-    <table className="hubin-doc-shell font-serif text-slate-950 text-[12pt] leading-[1.16]">
+    <table className="hubin-doc-shell font-serif text-black text-[12pt] leading-[1.16]">
       <tbody>
         <tr>
           <td>
             <div className="space-y-1.5">
-        <div className="text-center pb-1.5 border-b-2 border-slate-900 leading-tight">
+        <div className="text-center pb-1.5 border-b-2 border-black leading-tight">
           <div className="text-[13.5pt] font-bold uppercase tracking-wide">
             LEMBAR PENILAIAN
           </div>
@@ -719,40 +735,40 @@ export const LembarPenilaianKurmerSheet: React.FC<LembarPenilaianKurmerProps> = 
         <table className="w-full text-[12pt] border-collapse leading-tight">
           <tbody>
             <tr>
-              <td className="w-36 py-[1px] font-semibold">Nama Peserta</td>
+              <td className="w-36 py-[1px] font-bold">Nama Peserta</td>
               <td className="w-4 py-[1px]">:</td>
               <td className="py-[1px] font-bold">{namaSiswa || '..........................................'}</td>
             </tr>
             <tr>
-              <td className="py-[1px] font-semibold">Jurusan</td>
+              <td className="py-[1px] font-bold">Jurusan</td>
               <td className="py-[1px]">:</td>
               <td className="py-[1px]">{jurusan && jurusan !== '-' ? jurusan : '..........................................'}</td>
             </tr>
             <tr>
-              <td className="py-[1px] font-semibold">Kelas</td>
+              <td className="py-[1px] font-bold">Kelas</td>
               <td className="py-[1px]">:</td>
               <td className="py-[1px]">{kelas && kelas !== '-' ? kelas : '..........................................'}</td>
             </tr>
             <tr>
-              <td className="py-[1px] font-semibold">Nama DUDI</td>
+              <td className="py-[1px] font-bold">Nama DUDI</td>
               <td className="py-[1px]">:</td>
-              <td className="py-[1px] font-semibold">{namaDudi || '..........................................'}</td>
+              <td className="py-[1px] font-bold">{namaDudi || '..........................................'}</td>
             </tr>
           </tbody>
         </table>
 
-        <table className="w-full border-collapse border border-slate-900 text-[12pt] leading-[1.15]">
+        <table className="w-full border-collapse border border-black text-[12pt] leading-[1.15]">
           <thead>
             <tr className="bg-slate-100">
-              <th className="border border-slate-900 px-1.5 py-1 w-9 text-center">NO</th>
-              <th className="border border-slate-900 px-2 py-1 text-left">KRITERIA PENILAIAN</th>
-              <th className="border border-slate-900 px-2 py-1 w-22 text-center">ANGKA</th>
+              <th className="border border-black px-1.5 py-1 w-9 text-center">NO</th>
+              <th className="border border-black px-2 py-1 text-left">KRITERIA PENILAIAN</th>
+              <th className="border border-black px-2 py-1 w-22 text-center">ANGKA</th>
             </tr>
           </thead>
           <tbody>
             <tr>
-              <td className="border border-slate-900 px-1.5 py-1 text-center align-top font-bold">1</td>
-              <td className="border border-slate-900 px-2 py-1">
+              <td className="border border-black px-1.5 py-1 text-center align-top font-bold">1</td>
+              <td className="border border-black px-2 py-1">
                 <div className="font-bold">
                   Menerapkan POS dan K3LH yang Ada Pada Dunia Kerja
                 </div>
@@ -768,11 +784,11 @@ export const LembarPenilaianKurmerSheet: React.FC<LembarPenilaianKurmerProps> = 
                   </li>
                 </ul>
               </td>
-              <td className="border border-slate-900 px-2 py-1" />
+              <td className="border border-black px-2 py-1" />
             </tr>
             <tr>
-              <td className="border border-slate-900 px-1.5 py-1 text-center align-top font-bold">2</td>
-              <td className="border border-slate-900 px-2 py-1">
+              <td className="border border-black px-1.5 py-1 text-center align-top font-bold">2</td>
+              <td className="border border-black px-2 py-1">
                 <div className="font-bold">
                   Menerapkan Softskills yang Dibutuhkan dalam Dunia Kerja
                 </div>
@@ -791,11 +807,11 @@ export const LembarPenilaianKurmerSheet: React.FC<LembarPenilaianKurmerProps> = 
                   </li>
                 </ul>
               </td>
-              <td className="border border-slate-900 px-2 py-1" />
+              <td className="border border-black px-2 py-1" />
             </tr>
             <tr>
-              <td className="border border-slate-900 px-1.5 py-1 text-center align-top font-bold">3</td>
-              <td className="border border-slate-900 px-2 py-1">
+              <td className="border border-black px-1.5 py-1 text-center align-top font-bold">3</td>
+              <td className="border border-black px-2 py-1">
                 <div className="font-bold">Menerapkan Kompetensi Teknis</div>
                 <ul className="list-disc list-inside space-y-0.5 mt-0.5 text-[12pt] leading-[1.14]">
                   <li>
@@ -809,11 +825,11 @@ export const LembarPenilaianKurmerSheet: React.FC<LembarPenilaianKurmerProps> = 
                   </li>
                 </ul>
               </td>
-              <td className="border border-slate-900 px-2 py-1" />
+              <td className="border border-black px-2 py-1" />
             </tr>
             <tr>
-              <td className="border border-slate-900 px-1.5 py-1 text-center align-top font-bold">4</td>
-              <td className="border border-slate-900 px-2 py-1">
+              <td className="border border-black px-1.5 py-1 text-center align-top font-bold">4</td>
+              <td className="border border-black px-2 py-1">
                 <div className="font-bold">Memahami Alur Bisnis Dunia Kerja</div>
                 <ul className="list-disc list-inside space-y-0.5 mt-0.5 text-[12pt] leading-[1.14]">
                   <li>
@@ -827,29 +843,29 @@ export const LembarPenilaianKurmerSheet: React.FC<LembarPenilaianKurmerProps> = 
                   </li>
                 </ul>
               </td>
-              <td className="border border-slate-900 px-2 py-1" />
+              <td className="border border-black px-2 py-1" />
             </tr>
           </tbody>
         </table>
 
         <div className="space-y-0.5 pt-0.5 print-avoid-break">
           <div className="font-bold text-[12pt]">Rubrik Penilaian:</div>
-          <table className="w-full border-collapse border border-slate-900 text-[12pt] leading-[1.14]">
+          <table className="w-full border-collapse border border-black text-[12pt] leading-[1.14]">
             <tbody>
               <tr>
-                <td className="border border-slate-900 px-1 py-1 text-center w-1/4">
+                <td className="border border-black px-1 py-1 text-center w-1/4">
                   <div className="font-bold">91 s/d 100 = SB</div>
                   <div>( Sangat Berkembang )</div>
                 </td>
-                <td className="border border-slate-900 px-1 py-1 text-center w-1/4">
+                <td className="border border-black px-1 py-1 text-center w-1/4">
                   <div className="font-bold">81 s/d 90 = BSH</div>
                   <div>( Berkembang Sesuai Harapan )</div>
                 </td>
-                <td className="border border-slate-900 px-1 py-1 text-center w-1/4">
+                <td className="border border-black px-1 py-1 text-center w-1/4">
                   <div className="font-bold">80 s/d 71 = MB</div>
                   <div>( Mulai Berkembang )</div>
                 </td>
-                <td className="border border-slate-900 px-1 py-1 text-center w-1/4">
+                <td className="border border-black px-1 py-1 text-center w-1/4">
                   <div className="font-bold">00 s/d 70 = BB</div>
                   <div>( Belum Berkembang )</div>
                 </td>
@@ -861,11 +877,21 @@ export const LembarPenilaianKurmerSheet: React.FC<LembarPenilaianKurmerProps> = 
           <div className="flex justify-end pt-3 pr-2 text-[12pt] leading-[1.2] print-avoid-break">
             <div className="text-center min-w-[230px] max-w-[340px]">
               <div>Mengetahui,</div>
-              <div className="font-semibold">Pembimbing DUDI</div>
-              <div className="text-[11pt] text-slate-700 mt-0.5">
+              <div className="font-bold">Pembimbing DUDI</div>
+              <div className="text-[11pt] text-black mt-0.5">
                 {namaDudi && namaDudi !== '-' ? namaDudi : '..........................................'}
               </div>
-              <div className="h-14" />
+              <div className="py-1.5 flex justify-center">
+                <QrCodeSvg
+                  value={buildOfficialQrSignaturePayload({
+                    docTitle: 'LEMBAR PENILAIAN PKL',
+                    signerName: namaPembimbingDudi || 'Pembimbing DUDI',
+                    signerTitle: 'Pembimbing DUDI',
+                    dudiName: `${namaDudi} - ${namaSiswa}`,
+                  })}
+                  size={58}
+                />
+              </div>
               <div className="font-bold underline">
                 {namaPembimbingDudi && namaPembimbingDudi !== '-'
                   ? namaPembimbingDudi
@@ -881,13 +907,12 @@ export const LembarPenilaianKurmerSheet: React.FC<LembarPenilaianKurmerProps> = 
         <tr>
           <td>
             <div className="pt-1.5">
-              <div className="flex items-end justify-between text-[9.5pt] font-serif text-slate-600 border-t border-slate-400 pt-1">
-                <div>Format : 07 . 09</div>
-                <div className="text-right leading-tight">
-                  <div>Halaman 1 dari 1</div>
-                  <div>Revisi : 11/11/2026</div>
-                </div>
-              </div>
+              <OfficialDocumentFooter
+                documentId={buildOfficialDocumentId('0709', namaSiswa, kelas, namaDudi)}
+                docCode="Format : 07 . 09"
+                revisionText="Revisi : 11/11/2026"
+                compact
+              />
             </div>
           </td>
         </tr>

@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { normalizeToIsoDate } from '../../src/core/utils/dateHelpers';
+import { PortalConfigError } from '../types';
 import { fetchWithRetry } from '../utils/httpHelpers';
 import { registerMetadataCacheClearHook } from './serverSheetCache';
 
@@ -359,6 +360,14 @@ export async function getSpreadsheetMetadataViaApiV4(
     if (!res.ok) {
       if (res.status === 401) invalidateSheetsAccessTokenCache();
       const errTxt = await res.text().catch(() => '');
+      if (res.status === 429) {
+        recordSheetsApiFallbackReason('Google Sheets API metadata rate limit (HTTP 429).');
+        throw new PortalConfigError(
+          'SERVICE_BUSY',
+          'Server sedang padat membaca metadata Database Cloud Server. Silakan coba lagi beberapa detik.',
+          503
+        );
+      }
       throw new Error(`Sheets metadata HTTP ${res.status}: ${errTxt.slice(0, 120)}`);
     }
     const json = await res.json();
@@ -484,7 +493,7 @@ export async function tryFetchBatchSheetsViaApiV4(
           results[reqName] = [];
           continue;
         }
-        recordSheetsApiFallbackReason(`Tab [${reqName}] tidak ditemukan di metadata Spreadsheet.`);
+        recordSheetsApiFallbackReason(`Tab [${reqName}] tidak ditemukan di metadata Database Cloud Server.`);
         return null;
       }
       resolvedEntries.push({ requestedName: reqName, actualTab });
@@ -513,6 +522,13 @@ export async function tryFetchBatchSheetsViaApiV4(
       const errTxt = await res.text().catch(() => '');
       recordSheetsApiFallbackReason(`Sheets API batchGet HTTP ${res.status}`);
       console.warn(`[Sheets API v4] batchGet HTTP ${res.status}: ${errTxt.slice(0, 140)}`);
+      if (res.status === 429) {
+        throw new PortalConfigError(
+          'SERVICE_BUSY',
+          'Database Cloud Server sedang sibuk melayani banyak permintaan (batas kuota sementara). Silakan coba kembali beberapa detik.',
+          503
+        );
+      }
       return null;
     }
 
@@ -532,6 +548,9 @@ export async function tryFetchBatchSheetsViaApiV4(
     clearSheetsApiFallbackReason();
     return results;
   } catch (err: any) {
+    if (err instanceof PortalConfigError && err.code === 'SERVICE_BUSY') {
+      throw err;
+    }
     recordSheetsApiFallbackReason(err?.message || 'Sheets API v4 read error');
     console.warn('[Sheets API v4] Fallback to GAS:', err?.message);
     return null;

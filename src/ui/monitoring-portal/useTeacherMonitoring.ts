@@ -1123,6 +1123,24 @@ export function useTeacherMonitoring(isOpen: boolean, onSuccess?: () => void) {
     deliverySelectedKeys,
   ]);
 
+  const updateVerifiedDudiPic = (nextPic: string) => {
+    const cleanPic = String(nextPic || '').trim();
+    if (!cleanPic) return;
+    session.setDudiPic(cleanPic);
+    session.setSelectedDudi((prev: any) =>
+      prev ? { ...prev, pic: cleanPic, namaPic: cleanPic } : prev
+    );
+    if (selectedDudi) {
+      session.setAssignedDudiList((prev) =>
+        prev.map((d) =>
+          d.nama === selectedDudi.nama || (d.id && d.id === selectedDudi.id)
+            ? { ...d, pic: cleanPic, namaPic: cleanPic }
+            : d
+        )
+      );
+    }
+  };
+
   return {
     isOnline,
     currentStep: session.currentStep,
@@ -1165,6 +1183,7 @@ export function useTeacherMonitoring(isOpen: boolean, onSuccess?: () => void) {
     setDudiPemimpin: session.setDudiPemimpin,
     dudiPic: session.dudiPic,
     setDudiPic: session.setDudiPic,
+    updateVerifiedDudiPic,
     dudiTelp: session.dudiTelp,
     setDudiTelp: session.setDudiTelp,
     dudiHariMulai: session.dudiHariMulai,

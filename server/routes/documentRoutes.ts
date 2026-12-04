@@ -2,7 +2,7 @@ import type { Express, Request, Response } from 'express';
 import { getTodayWibIsoDate } from '../../src/core/utils/dateHelpers';
 import { stripNisSymbols } from '../../src/core/utils/nisHelpers';
 import { normalizeStr, pickField } from '../../src/core/utils/rowFieldHelpers';
-import { getFirestoreWorkspaceConfig } from '../config/runtimeConfig';
+import { getFirestoreWorkspaceConfig, isServerlessRuntime } from '../config/runtimeConfig';
 import {
   fetchMasterAkunFromGasOrDefaults,
   ROLE_TITLE_MAP,
@@ -56,7 +56,14 @@ export function registerDocumentRoutes(app: Express): void {
   // Save centralized Kepala Sekolah signer name to Master_Akun (role: Kepsek)
   app.post('/api/documents/signers', async (req: Request, res: Response) => {
     try {
-      await requireAdminAuth(req);
+      const actor = await requireAdminAuth(req);
+      if (!ISSUED_LETTER_ADMIN_ROLES.has(actor.role)) {
+        return res.status(403).json({
+          success: false,
+          code: 'FORBIDDEN_ROLE',
+          message: 'Hanya SuperAdmin, Admin Hubin, atau Pokja yang dapat memperbarui penanda tangan surat.',
+        });
+      }
       const nextKepala = String(req.body?.kepalaSekolah || '').trim().slice(0, 150);
       if (!nextKepala) {
         return res.status(400).json({
@@ -289,7 +296,7 @@ export function registerDocumentRoutes(app: Express): void {
             bundles,
           },
         },
-        55_000
+        isServerlessRuntime ? 25_000 : 55_000
       );
 
       const pdfUrl = String(gasResult?.pdfUrl || '').trim();

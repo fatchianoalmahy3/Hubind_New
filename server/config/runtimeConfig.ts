@@ -5,6 +5,7 @@ import {
   DEFAULT_MONITORING_STAGE_CONTROL,
   type MonitoringStageControl,
 } from '../../src/core/types/schema';
+import { normalizeRaportCriteria } from '../../src/core/utils/raportCriteriaHelpers';
 import { PortalConfigError, type FirebaseAppletConfig, type WorkspaceConfig } from '../types';
 import { fetchWithRetry } from '../utils/httpHelpers';
 
@@ -213,6 +214,7 @@ export async function getFirestoreWorkspaceConfig(forceRefresh = false): Promise
       academicYears: [],
       templates: [],
       monitoringStageControl: normalizeServerMonitoringStageControl(undefined),
+      raportCriteria: normalizeRaportCriteria(undefined),
     };
 
     if (!firebaseCfg.projectId) {
@@ -289,6 +291,7 @@ export async function getFirestoreWorkspaceConfig(forceRefresh = false): Promise
       academicYears,
       templates: Array.isArray(decoded.templates) ? decoded.templates : [],
       monitoringStageControl: normalizeServerMonitoringStageControl(decoded.monitoringStageControl),
+      raportCriteria: normalizeRaportCriteria(decoded.raportCriteria),
     };
 
     cachedWorkspaceConfig = { config, fetchedAt: Date.now() };

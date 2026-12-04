@@ -1,10 +1,11 @@
 import React from 'react';
-import { CheckCheck, CheckCircle2, Lock, ShieldAlert } from 'lucide-react';
+import { CheckCheck, CheckCircle2, Clock, Lock, ShieldAlert } from 'lucide-react';
 import { formatIndonesianDate } from '../../core/utils/dateHelpers';
 import {
   StageLogEntry,
   formatBukuLaporanLabel,
   getStageValueByNumber,
+  parseVerificationStepValue,
 } from '../../core/utils/monitoringHelpers';
 import { AppButton, ModalShell } from '../shared';
 import {
@@ -25,7 +26,8 @@ interface RecapStageInspectModalProps {
   onUpdateSingleVerification: (
     student: StudentMatrixRow,
     log: StageLogEntry,
-    nextStatus: VerificationStatus
+    nextStatus: VerificationStatus,
+    opts?: { isBypass?: boolean }
   ) => Promise<void>;
   onConfirmSuperAdminBypassSingle: (student: StudentMatrixRow, log: StageLogEntry) => void;
 }
@@ -45,6 +47,14 @@ export const RecapStageInspectModal: React.FC<RecapStageInspectModalProps> = ({
 
   const isSaving = savingId === inspectTarget.log.monitoringId;
   const currentStatus = normalizeVerificationStatus(inspectTarget.log.status);
+  const kakomliRecord = parseVerificationStepValue(inspectTarget.log.verifikasiKakomli);
+  const hubinRecord = parseVerificationStepValue(inspectTarget.log.verifikasiHubin);
+  const isStep1Done = currentStatus !== 'Belum Terlaksana';
+  const isStep2Done =
+    currentStatus === 'Tervalidasi Kakomli' ||
+    currentStatus === 'Tervalidasi Hubin' ||
+    Boolean(kakomliRecord);
+  const isStep3Done = currentStatus === 'Tervalidasi Hubin' || Boolean(hubinRecord);
 
   const footerContent = (
     <>
@@ -138,6 +148,74 @@ export const RecapStageInspectModal: React.FC<RecapStageInspectModalProps> = ({
           <div className="text-[11px] text-slate-500">Tanggal Kunjungan</div>
           <div className="font-semibold text-slate-800 mt-0.5">
             {inspectTarget.log.tanggal ? formatIndonesianDate(inspectTarget.log.tanggal) : '-'}
+          </div>
+        </div>
+      </div>
+
+      {/* Jejak Verifikasi Per Step */}
+      <div className="p-3 rounded-xl border border-slate-200 space-y-2.5 bg-white">
+        <div className="text-[11px] font-bold text-slate-700">Jejak Verifikasi Per Step</div>
+        <div className="grid grid-cols-1 gap-2">
+          <div className="flex items-start gap-2.5">
+            <CheckCircle2
+              className={`w-4 h-4 shrink-0 mt-0.5 ${
+                isStep1Done ? 'text-blue-600' : 'text-slate-300'
+              }`}
+            />
+            <div className="min-w-0 flex-1">
+              <div className="font-semibold text-slate-900">1. Pelaksanaan Guru Pendamping</div>
+              <div className="text-[11px] text-slate-500">
+                {isStep1Done
+                  ? `Terlaksana · ${inspectTarget.student.guruPendamping || '-'}${
+                      inspectTarget.log.tanggal
+                        ? ` · ${formatIndonesianDate(inspectTarget.log.tanggal)}`
+                        : ''
+                    }`
+                  : 'Belum diisi oleh guru pendamping'}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-start gap-2.5">
+            {kakomliRecord?.state === 'BYPASS' ? (
+              <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+            ) : isStep2Done ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-indigo-600" />
+            ) : (
+              <Clock className="w-4 h-4 shrink-0 mt-0.5 text-slate-300" />
+            )}
+            <div className="min-w-0 flex-1">
+              <div className="font-semibold text-slate-900">2. Verifikasi Kakomli</div>
+              <div className="text-[11px] text-slate-500">
+                {kakomliRecord
+                  ? `${kakomliRecord.statusLabel} · ${kakomliRecord.actor}${
+                      kakomliRecord.timestamp ? ` · ${kakomliRecord.timestamp} WIB` : ''
+                    }`
+                  : isStep2Done
+                  ? 'Disetujui Kakomli (riwayat sebelum pembaruan kolom per-step)'
+                  : 'Menunggu ACC Kakomli'}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-start gap-2.5">
+            {isStep3Done ? (
+              <CheckCheck className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600" />
+            ) : (
+              <Clock className="w-4 h-4 shrink-0 mt-0.5 text-slate-300" />
+            )}
+            <div className="min-w-0 flex-1">
+              <div className="font-semibold text-slate-900">3. Validasi Hubin / Waka</div>
+              <div className="text-[11px] text-slate-500">
+                {hubinRecord
+                  ? `${hubinRecord.statusLabel} · ${hubinRecord.actor}${
+                      hubinRecord.timestamp ? ` · ${hubinRecord.timestamp} WIB` : ''
+                    }`
+                  : isStep3Done
+                  ? 'Tervalidasi Hubin (riwayat sebelum pembaruan kolom per-step)'
+                  : 'Menunggu validasi Hubin / Waka'}
+              </div>
+            </div>
           </div>
         </div>
       </div>

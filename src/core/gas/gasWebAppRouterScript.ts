@@ -107,6 +107,82 @@ function doPost(e) {
       })).setMimeType(ContentService.MimeType.JSON);
     }
 
+    if (action === 'VERIFY_ADMIN_LOGIN') {
+      const loginUser = String(body.username || '').trim().toLowerCase();
+      const loginPass = String(body.password || '');
+      if (!loginUser || !loginPass) {
+        return ContentService.createTextOutput(JSON.stringify({
+          success: false,
+          error: 'Username dan Password wajib diisi.'
+        })).setMimeType(ContentService.MimeType.JSON);
+      }
+      const akunSheet = resolveSheetAlias(ss, 'Master_Akun');
+      if (!akunSheet) {
+        return ContentService.createTextOutput(JSON.stringify({
+          success: false,
+          code: 'MASTER_AKUN_NOT_FOUND',
+          error: 'Tabel Master_Akun belum tersedia.'
+        })).setMimeType(ContentService.MimeType.JSON);
+      }
+      const rowsRes = readSheetRowsFast(ss, 'Master_Akun', ss.getId(), getGasSheetCacheVersion(ss.getId()), true);
+      const akunRows = (rowsRes && Array.isArray(rowsRes.rows)) ? rowsRes.rows : [];
+      let matchedRow = null;
+      for (let i = 0; i < akunRows.length; i++) {
+        const u = String(akunRows[i].Username || akunRows[i].username || '').trim().toLowerCase();
+        if (u === loginUser) {
+          matchedRow = akunRows[i];
+          break;
+        }
+      }
+      if (!matchedRow) {
+        return ContentService.createTextOutput(JSON.stringify({
+          success: false,
+          error: 'Username atau Password tidak sesuai.'
+        })).setMimeType(ContentService.MimeType.JSON);
+      }
+      const rawStatus = String(matchedRow.Status || matchedRow.status || 'Aktif').trim().toLowerCase();
+      if (rawStatus === 'nonaktif') {
+        return ContentService.createTextOutput(JSON.stringify({
+          success: false,
+          error: 'Akun "' + loginUser + '" sedang dinonaktifkan oleh Admin Hubin.'
+        })).setMimeType(ContentService.MimeType.JSON);
+      }
+      const storedHash = String(matchedRow.Password_Hash || matchedRow.passwordHash || '').trim();
+      let passOk = false;
+      if (storedHash.indexOf('sha256$') === 0) {
+        const hParts = storedHash.split('$');
+        if (hParts.length === 3) {
+          const digestBytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, hParts[1] + ':' + loginPass, Utilities.Charset.UTF_8);
+          const hexParts = [];
+          for (let b = 0; b < digestBytes.length; b++) {
+            const val = (digestBytes[b] + 256) % 256;
+            hexParts.push(('0' + val.toString(16)).slice(-2));
+          }
+          passOk = (hexParts.join('') === hParts[2]);
+        }
+      }
+      if (!passOk) {
+        return ContentService.createTextOutput(JSON.stringify({
+          success: false,
+          error: 'Username atau Password tidak sesuai.'
+        })).setMimeType(ContentService.MimeType.JSON);
+      }
+      const resolvedRole = String(matchedRow.Role || matchedRow.role || 'Pokja').trim() || 'Pokja';
+      return ContentService.createTextOutput(JSON.stringify({
+        success: true,
+        user: {
+          id: String(matchedRow.ID || matchedRow.id || 'AKN-1').trim(),
+          username: loginUser,
+          role: resolvedRole,
+          name: String(matchedRow.Nama_Lengkap || matchedRow.namaLengkap || loginUser).trim(),
+          title: String(matchedRow.Jabatan || matchedRow.jabatan || resolvedRole).trim(),
+          email: '',
+          identifier: loginUser,
+          canManageSpreadsheet: resolvedRole === 'SuperAdmin'
+        }
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+
     if (action === 'GENERATE_SURAT_IZIN_PDF') {
       return handleGenerateSuratIzinPdf(body);
     }
@@ -135,8 +211,36 @@ function doPost(e) {
     }
 
     const schema = getCachedSheetSchemaForWrite(ss.getId(), sheet, sheetName);
-    const headers = schema.headers;
-    const isFormulaCol = schema.isFormulaCol;
+    const headers = schema.headers.slice();
+    const isFormulaCol = schema.isFormulaCol.slice();
+
+    if (
+      canonicalizeSheetName(sheetName) === 'Monitoring_5_Tahap' &&
+      (action === 'CREATE' || action === 'IMPORT' || action === 'UPDATE' || action === 'BULK_UPDATE')
+    ) {
+      const existingNorms = {};
+      headers.forEach(function(h) {
+        const nk = normalizeKey(h);
+        if (nk) existingNorms[nk] = true;
+      });
+      const optionalHeaders = ['Verifikasi_Kakomli', 'Verifikasi_Hubin'];
+      const missingHeaders = optionalHeaders.filter(function(h) {
+        return !existingNorms[normalizeKey(h)];
+      });
+      if (missingHeaders.length > 0) {
+        const startCol = headers.length + 1;
+        sheet.getRange(1, startCol, 1, missingHeaders.length)
+          .setValues([missingHeaders])
+          .setFontWeight('bold')
+          .setBackground('#0F172A')
+          .setFontColor('#FFFFFF');
+        missingHeaders.forEach(function(h) {
+          headers.push(h);
+          isFormulaCol.push(false);
+        });
+      }
+    }
+
     let savedId = '';
     let savedRowNumber = 0;
 

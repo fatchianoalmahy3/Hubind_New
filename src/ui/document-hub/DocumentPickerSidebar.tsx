@@ -1,10 +1,12 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
+  Check,
   CheckCircle2,
   CheckSquare,
   ExternalLink,
   Filter,
   Lock,
+  RotateCcw,
   Search,
   SlidersHorizontal,
   Square,
@@ -133,8 +135,10 @@ export const DocumentPickerSidebar: React.FC<DocumentPickerSidebarProps> = (prop
     onResetAllFilters,
   } = props;
 
+  const [isFilterModalOpen, setIsFilterModalOpen] = useState(false);
+
   const defaultStatusFilter = activeDocKey === 'doc_paket_monitoring' ? 'SIAP' : 'ALL';
-  const activeFilterCount =
+  const dropdownFilterCount =
     (jurusanFilter !== 'ALL' ? 1 : 0) +
     (statusFilter !== defaultStatusFilter ? 1 : 0) +
     (subFilter !== 'ALL' ? 1 : 0) +
@@ -144,8 +148,8 @@ export const DocumentPickerSidebar: React.FC<DocumentPickerSidebarProps> = (prop
         : 0
       : guruFilter !== 'ALL'
       ? 1
-      : 0) +
-    (searchQuery.trim() ? 1 : 0);
+      : 0);
+  const activeFilterCount = dropdownFilterCount + (searchQuery.trim() ? 1 : 0);
 
   const bundlePagination = usePagination(bundleDudiItems, { defaultPageSize: 10 });
   const itemPagination = usePagination(filteredItems, { defaultPageSize: 10 });
@@ -183,19 +187,10 @@ export const DocumentPickerSidebar: React.FC<DocumentPickerSidebarProps> = (prop
       return (
         <div className={outerClass}>
           <div className="flex items-center justify-between gap-2 shrink-0">
-            <span className="font-bold text-slate-900 uppercase tracking-wider text-[11px]">
-              Paket · {selectedBundles.length}/{bundleDudiItems.length} DUDI
+            <span className="font-bold text-slate-900 uppercase tracking-wider text-[11px] truncate">
+              Paket · T{bundleStageNum} · {selectedBundles.length}/{bundleDudiItems.length} DUDI
             </span>
-            <div className="flex items-center gap-2">
-              {activeFilterCount > 0 && (
-                <button
-                  type="button"
-                  onClick={onResetAllFilters}
-                  className="text-[11px] text-rose-600 hover:underline font-semibold cursor-pointer"
-                >
-                  Reset Filter
-                </button>
-              )}
+            <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
                 onClick={onOpenParamModal}
@@ -206,58 +201,58 @@ export const DocumentPickerSidebar: React.FC<DocumentPickerSidebarProps> = (prop
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-1.5 shrink-0">
-            <select
-              value={bundleStageNum}
-              onChange={(e) => onChangeBundleStage(Number(e.target.value) || 1)}
-              aria-label="Tahap Kunjungan Monitoring"
-              className="w-full h-8 px-2 rounded-lg border border-slate-200 bg-slate-50 focus:bg-white font-semibold text-[11px] focus:outline-none focus:ring-2 focus:ring-blue-500/30"
-            >
-              {MONITORING_STAGES.map((st) => (
-                <option key={st.num} value={st.num}>
-                  {st.value}
-                </option>
-              ))}
-            </select>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <div className="relative flex-1 min-w-0">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => onChangeSearchQuery(e.target.value)}
+                placeholder="Cari DUDI, guru, siswa..."
+                className="w-full h-8 pl-8 pr-7 rounded-lg border border-slate-200 bg-slate-50 text-xs focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => onChangeSearchQuery('')}
+                  aria-label="Bersihkan pencarian"
+                  className="w-6 h-6 rounded text-slate-400 hover:text-slate-700 absolute right-1 top-1/2 -translate-y-1/2 flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </div>
 
-            <select
-              value={bundleGuruFilter}
-              onChange={(e) => onChangeBundleGuruFilter(e.target.value)}
-              aria-label="Filter Guru Pendamping"
-              className="w-full h-8 px-2 rounded-lg border border-slate-200 bg-slate-50 focus:bg-white font-semibold text-[11px] focus:outline-none focus:ring-2 focus:ring-blue-500/30"
-            >
-              <option value="ALL">Semua Guru</option>
-              {guruList.map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.nama}
-                </option>
-              ))}
-            </select>
+            {activeFilterCount > 0 && (
+              <button
+                type="button"
+                onClick={onResetAllFilters}
+                title="Reset pencarian & filter"
+                aria-label="Reset filter"
+                className="h-8 px-2 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3" />
+              </button>
+            )}
 
-            <select
-              value={jurusanFilter}
-              onChange={(e) => onChangeJurusanFilter(e.target.value)}
-              aria-label="Filter Jurusan"
-              className="w-full h-8 px-2 rounded-lg border border-slate-200 bg-slate-50 focus:bg-white font-semibold text-[11px] focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+            <button
+              type="button"
+              onClick={() => setIsFilterModalOpen(true)}
+              className={`h-8 px-2.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors ${
+                dropdownFilterCount > 0
+                  ? 'bg-blue-50 border-blue-400 text-blue-800'
+                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+              }`}
+              title="Filter Tahap, Guru, Jurusan & Status"
             >
-              <option value="ALL">{filterMeta.jurusanLabel}</option>
-              {filterMeta.jurusanOptions.map((j) => (
-                <option key={j} value={j}>
-                  {j}
-                </option>
-              ))}
-            </select>
-
-            <select
-              value={statusFilter}
-              onChange={(e) => onChangeStatusFilter(e.target.value)}
-              aria-label="Filter Status Kesiapan"
-              className="w-full h-8 px-2 rounded-lg border border-slate-200 bg-slate-50 focus:bg-white font-semibold text-[11px] focus:outline-none focus:ring-2 focus:ring-blue-500/30"
-            >
-              <option value="ALL">Semua Status</option>
-              <option value="SIAP">Siap Cetak</option>
-              <option value="TERKUNCI">Terkunci</option>
-            </select>
+              <Filter className="w-3 h-3" />
+              <span>Filter</span>
+              {dropdownFilterCount > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full bg-blue-600 text-white text-[10px] font-bold tabular-nums">
+                  {dropdownFilterCount}
+                </span>
+              )}
+            </button>
           </div>
 
           <div className="grid grid-cols-3 gap-1.5 shrink-0">
@@ -336,37 +331,31 @@ export const DocumentPickerSidebar: React.FC<DocumentPickerSidebarProps> = (prop
             </div>
           )}
 
-          <div className="flex items-center gap-2 pt-1 border-t border-slate-100 shrink-0">
-            <div className="relative flex-1">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => onChangeSearchQuery(e.target.value)}
-                placeholder="Cari DUDI, guru, siswa..."
-                className="w-full h-8 pl-8 pr-2.5 rounded-lg border border-slate-200 bg-slate-50 text-xs focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/30"
-              />
+          <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100 shrink-0 text-[11px]">
+            <span className="text-slate-500 font-medium">Pilih daftar DUDI di bawah:</span>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  const m: Record<string, boolean> = {};
+                  bundleDudiItems.forEach((b) => {
+                    if (!b.isLocked) m[b.bundleKey] = true;
+                  });
+                  onSetCheckedBundleKeys(m);
+                }}
+                className="font-semibold text-blue-700 hover:underline cursor-pointer"
+              >
+                Pilih Semua
+              </button>
+              <span className="text-slate-300">·</span>
+              <button
+                type="button"
+                onClick={() => onSetCheckedBundleKeys({})}
+                className="font-semibold text-slate-500 hover:underline cursor-pointer"
+              >
+                Kosongkan
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                const m: Record<string, boolean> = {};
-                bundleDudiItems.forEach((b) => {
-                  if (!b.isLocked) m[b.bundleKey] = true;
-                });
-                onSetCheckedBundleKeys(m);
-              }}
-              className="text-[11px] font-semibold text-blue-700 hover:underline shrink-0 cursor-pointer"
-            >
-              Semua
-            </button>
-            <button
-              type="button"
-              onClick={() => onSetCheckedBundleKeys({})}
-              className="text-[11px] font-semibold text-slate-500 hover:underline shrink-0 cursor-pointer"
-            >
-              Reset
-            </button>
           </div>
 
           <div className="flex-1 min-h-[160px] overflow-y-auto space-y-1 pr-0.5">
@@ -489,18 +478,6 @@ export const DocumentPickerSidebar: React.FC<DocumentPickerSidebarProps> = (prop
             )}
           </h3>
           <div className="flex items-center gap-2 shrink-0">
-            {activeFilterCount > 0 && (
-              <>
-                <button
-                  type="button"
-                  onClick={onResetAllFilters}
-                  className="text-[11px] font-semibold text-rose-600 hover:underline cursor-pointer"
-                >
-                  Reset Filter
-                </button>
-                <span className="text-slate-300">·</span>
-              </>
-            )}
             <button
               type="button"
               onClick={() => {
@@ -533,101 +510,71 @@ export const DocumentPickerSidebar: React.FC<DocumentPickerSidebarProps> = (prop
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-1.5 shrink-0">
-          {filterMeta.jurusanOptions.length > 0 && (
-            <select
-              value={jurusanFilter}
-              onChange={(e) => {
-                onChangeJurusanFilter(e.target.value);
-                onChangeMultiPreviewIdx(0);
-              }}
-              aria-label="Filter Jurusan"
-              className="w-full h-8 px-2 rounded-lg border border-slate-200 bg-slate-50 focus:bg-white text-[11px] font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+        <div className="flex items-center gap-1.5 shrink-0">
+          <div className="relative flex-1 min-w-0">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => onChangeSearchQuery(e.target.value)}
+              placeholder={
+                activeDocKey === 'doc_pengantaran' ||
+                activeDocKey === 'doc_monitoring' ||
+                activeDocKey === 'doc_penarikan'
+                  ? 'Cari DUDI, guru, atau siswa...'
+                  : 'Cari nama, NIS, atau DUDI...'
+              }
+              className="w-full h-8 pl-8 pr-7 rounded-lg border border-slate-200 bg-slate-50 text-xs focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => onChangeSearchQuery('')}
+                aria-label="Bersihkan pencarian"
+                className="w-6 h-6 rounded text-slate-400 hover:text-slate-700 absolute right-1 top-1/2 -translate-y-1/2 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            )}
+          </div>
+
+          {activeFilterCount > 0 && (
+            <button
+              type="button"
+              onClick={onResetAllFilters}
+              title="Reset pencarian & semua filter"
+              aria-label="Reset filter"
+              className="h-8 px-2 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer"
             >
-              <option value="ALL">{filterMeta.jurusanLabel}</option>
-              {filterMeta.jurusanOptions.map((j) => (
-                <option key={j} value={j}>
-                  {j}
-                </option>
-              ))}
-            </select>
+              <RotateCcw className="w-3 h-3" />
+            </button>
           )}
 
-          {(activeDocKey === 'doc_pengantaran' ||
+          {(filterMeta.jurusanOptions.length > 0 ||
+            filterMeta.statusOptions.length > 0 ||
+            filterMeta.subOptions.length > 0 ||
+            activeDocKey === 'doc_pengantaran' ||
             activeDocKey === 'doc_monitoring' ||
             activeDocKey === 'doc_penarikan') && (
-            <select
-              value={guruFilter}
-              onChange={(e) => {
-                onChangeGuruFilter(e.target.value);
-                onChangeMultiPreviewIdx(0);
-              }}
-              aria-label="Filter Guru Pendamping"
-              className="w-full h-8 px-2 rounded-lg border border-slate-200 bg-slate-50 focus:bg-white text-[11px] font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+            <button
+              type="button"
+              onClick={() => setIsFilterModalOpen(true)}
+              className={`h-8 px-2.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors ${
+                dropdownFilterCount > 0
+                  ? 'bg-blue-50 border-blue-400 text-blue-800'
+                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+              }`}
+              title="Buka Filter Data Dokumen"
             >
-              <option value="ALL">Semua Guru</option>
-              {guruList.map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.nama}
-                </option>
-              ))}
-            </select>
+              <Filter className="w-3 h-3" />
+              <span>Filter</span>
+              {dropdownFilterCount > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full bg-blue-600 text-white text-[10px] font-bold tabular-nums">
+                  {dropdownFilterCount}
+                </span>
+              )}
+            </button>
           )}
-
-          {filterMeta.statusOptions.length > 0 && (
-            <select
-              value={statusFilter}
-              onChange={(e) => {
-                onChangeStatusFilter(e.target.value);
-                onChangeMultiPreviewIdx(0);
-              }}
-              aria-label="Filter Status"
-              className="w-full h-8 px-2 rounded-lg border border-slate-200 bg-slate-50 focus:bg-white text-[11px] font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500/30"
-            >
-              <option value="ALL">{filterMeta.statusLabel}</option>
-              {filterMeta.statusOptions.map((s) => (
-                <option key={s} value={s}>
-                  {s}
-                </option>
-              ))}
-            </select>
-          )}
-
-          {filterMeta.subOptions.length > 0 && (
-            <select
-              value={subFilter}
-              onChange={(e) => {
-                onChangeSubFilter(e.target.value);
-                onChangeMultiPreviewIdx(0);
-              }}
-              aria-label="Filter Tambahan"
-              className="w-full h-8 px-2 rounded-lg border border-slate-200 bg-slate-50 focus:bg-white text-[11px] font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500/30 col-span-2"
-            >
-              <option value="ALL">{filterMeta.subLabel}</option>
-              {filterMeta.subOptions.map((sb) => (
-                <option key={sb} value={sb}>
-                  {sb}
-                </option>
-              ))}
-            </select>
-          )}
-        </div>
-
-        <div className="relative shrink-0">
-          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => onChangeSearchQuery(e.target.value)}
-            placeholder={
-              activeDocKey === 'doc_pengantaran' ||
-              activeDocKey === 'doc_monitoring' ||
-              activeDocKey === 'doc_penarikan'
-                ? 'Cari DUDI, guru, atau siswa...'
-                : 'Cari nama, NIS, atau DUDI...'
-            }
-            className="w-full h-8 pl-8 pr-2.5 rounded-lg border border-slate-200 bg-slate-50 text-xs focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/30"
-          />
         </div>
 
         <div className="flex-1 min-h-[160px] overflow-y-auto space-y-1 pr-0.5">
@@ -835,6 +782,230 @@ export const DocumentPickerSidebar: React.FC<DocumentPickerSidebarProps> = (prop
                 className="h-9 px-5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
               >
                 Lihat Pratinjau
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {isFilterModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/50 backdrop-blur-[2px] no-print"
+          onClick={() => setIsFilterModalOpen(false)}
+        >
+          <div
+            className="bg-white rounded-xl shadow-xl w-full max-w-md overflow-hidden border border-slate-200 flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-9 h-9 bg-blue-50 border border-blue-200 rounded-lg text-blue-600 flex items-center justify-center shrink-0">
+                  <Filter className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-sm font-bold text-slate-900">Filter {meta.shortTitle}</h3>
+                  <p className="text-xs text-slate-500">Saring daftar data dokumen cetak</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsFilterModalOpen(false)}
+                className="w-8 h-8 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-200/80 flex items-center justify-center cursor-pointer"
+                aria-label="Tutup modal filter"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              {activeDocKey === 'doc_paket_monitoring' ? (
+                <>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                      Tahap Kunjungan Monitoring
+                    </label>
+                    <select
+                      value={bundleStageNum}
+                      onChange={(e) => onChangeBundleStage(Number(e.target.value) || 1)}
+                      className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                    >
+                      {MONITORING_STAGES.map((st) => (
+                        <option key={st.num} value={st.num}>
+                          {st.value}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                      Guru Pendamping
+                    </label>
+                    <select
+                      value={bundleGuruFilter}
+                      onChange={(e) => onChangeBundleGuruFilter(e.target.value)}
+                      className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                    >
+                      <option value="ALL">Semua Guru</option>
+                      {guruList.map((g) => (
+                        <option key={g.id} value={g.id}>
+                          {g.nama}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                      Kompetensi Keahlian / Jurusan
+                    </label>
+                    <select
+                      value={jurusanFilter}
+                      onChange={(e) => onChangeJurusanFilter(e.target.value)}
+                      className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                    >
+                      <option value="ALL">{filterMeta.jurusanLabel}</option>
+                      {filterMeta.jurusanOptions.map((j) => (
+                        <option key={j} value={j}>
+                          {j}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                      Status Kesiapan Cetak
+                    </label>
+                    <select
+                      value={statusFilter}
+                      onChange={(e) => onChangeStatusFilter(e.target.value)}
+                      className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                    >
+                      <option value="ALL">Semua Status</option>
+                      <option value="SIAP">Siap Cetak</option>
+                      <option value="TERKUNCI">Terkunci</option>
+                    </select>
+                  </div>
+                </>
+              ) : (
+                <>
+                  {filterMeta.jurusanOptions.length > 0 && (
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                        Kompetensi Keahlian / Jurusan
+                      </label>
+                      <select
+                        value={jurusanFilter}
+                        onChange={(e) => {
+                          onChangeJurusanFilter(e.target.value);
+                          onChangeMultiPreviewIdx(0);
+                        }}
+                        className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                      >
+                        <option value="ALL">{filterMeta.jurusanLabel}</option>
+                        {filterMeta.jurusanOptions.map((j) => (
+                          <option key={j} value={j}>
+                            {j}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  {(activeDocKey === 'doc_pengantaran' ||
+                    activeDocKey === 'doc_monitoring' ||
+                    activeDocKey === 'doc_penarikan') && (
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                        Guru Pendamping
+                      </label>
+                      <select
+                        value={guruFilter}
+                        onChange={(e) => {
+                          onChangeGuruFilter(e.target.value);
+                          onChangeMultiPreviewIdx(0);
+                        }}
+                        className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                      >
+                        <option value="ALL">Semua Guru</option>
+                        {guruList.map((g) => (
+                          <option key={g.id} value={g.id}>
+                            {g.nama}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  {filterMeta.statusOptions.length > 0 && (
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                        Status
+                      </label>
+                      <select
+                        value={statusFilter}
+                        onChange={(e) => {
+                          onChangeStatusFilter(e.target.value);
+                          onChangeMultiPreviewIdx(0);
+                        }}
+                        className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                      >
+                        <option value="ALL">{filterMeta.statusLabel}</option>
+                        {filterMeta.statusOptions.map((s) => (
+                          <option key={s} value={s}>
+                            {s}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  {filterMeta.subOptions.length > 0 && (
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                        Filter Tambahan
+                      </label>
+                      <select
+                        value={subFilter}
+                        onChange={(e) => {
+                          onChangeSubFilter(e.target.value);
+                          onChangeMultiPreviewIdx(0);
+                        }}
+                        className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                      >
+                        <option value="ALL">{filterMeta.subLabel}</option>
+                        {filterMeta.subOptions.map((sb) => (
+                          <option key={sb} value={sb}>
+                            {sb}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  onResetAllFilters();
+                  setIsFilterModalOpen(false);
+                }}
+                className="h-9 inline-flex items-center gap-1.5 px-3 text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-200/70 rounded-lg cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Reset Filter</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setIsFilterModalOpen(false)}
+                className="h-9 inline-flex items-center gap-1.5 px-5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold cursor-pointer"
+              >
+                <Check className="w-4 h-4" />
+                <span>Selesai</span>
               </button>
             </div>
           </div>

@@ -1,5 +1,5 @@
 import React from 'react';
-import { FieldConfig } from '../../core/types/metadata';
+import { FieldConfig, matchesFieldCondition } from '../../core/types/metadata';
 import { Dudi, Guru } from '../../core/types/schema';
 import { getPredikatFromScore } from '../../core/utils/monitoringHelpers';
 import { formatNisVisual, handleNisKeyDown, processNisInputChange, stripNisSymbols } from '../../core/utils/nisHelpers';
@@ -157,7 +157,7 @@ export function DynamicFormField<T>({
 
     if (
       field.clearDependentsWhenNotEquals &&
-      nextVal !== field.clearDependentsWhenNotEquals.equals
+      !matchesFieldCondition(nextVal, field.clearDependentsWhenNotEquals)
     ) {
       for (const targetKey of field.clearDependentsWhenNotEquals.targetFields) {
         if (formFieldKeys.has(targetKey) && values[targetKey]) {

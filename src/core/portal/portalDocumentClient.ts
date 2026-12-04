@@ -9,7 +9,10 @@ import {
 } from '../monitoring/stagePolicy';
 import { normalizeStr, pickField } from '../utils/rowFieldHelpers';
 import { isBackendProxyUnavailableError, safeFetchJson } from '../utils/safeFetchJson';
-import { LocalAccountAuthService } from '../auth/LocalAccountAuthService';
+import {
+  buildAdminAuthHeaders,
+  LocalAccountAuthService,
+} from '../auth/LocalAccountAuthService';
 import {
   callAuthenticatedProxyWithGasAction,
   clearDirectSheetCache,
@@ -262,10 +265,7 @@ export const portalDocumentClient = {
           `/api/documents/issued-letters${forceRefresh ? `?fresh=1&_ts=${Date.now()}` : ''}`,
           {
             method: 'GET',
-            headers: {
-              Accept: 'application/json',
-              Authorization: `Bearer ${token}`,
-            },
+            headers: buildAdminAuthHeaders(token, { Accept: 'application/json' }),
             timeoutMs: 12_000,
           }
         );
@@ -329,10 +329,7 @@ export const portalDocumentClient = {
       if (token) {
         const { ok, status, data } = await safeFetchJson('/api/documents/mark-issued', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
+          headers: buildAdminAuthHeaders(token, { 'Content-Type': 'application/json' }),
           body: JSON.stringify({ items }),
           timeoutMs: 25_000,
         });
@@ -479,10 +476,7 @@ export const portalDocumentClient = {
       if (token) {
         const { ok, status, data } = await safeFetchJson('/api/documents/revoke-issued', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
+          headers: buildAdminAuthHeaders(token, { 'Content-Type': 'application/json' }),
           body: JSON.stringify(params),
           timeoutMs: 20_000,
         });
@@ -544,10 +538,7 @@ export const portalDocumentClient = {
       if (token) {
         const { ok, data } = await safeFetchJson('/api/documents/signers', {
           method: 'GET',
-          headers: {
-            Accept: 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
+          headers: buildAdminAuthHeaders(token, { Accept: 'application/json' }),
           timeoutMs: 10_000,
         });
         if (ok && data?.success) {
@@ -593,10 +584,7 @@ export const portalDocumentClient = {
       if (token) {
         const { ok, status, data } = await safeFetchJson('/api/documents/signers', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
+          headers: buildAdminAuthHeaders(token, { 'Content-Type': 'application/json' }),
           body: JSON.stringify({ kepalaSekolah: cleanName }),
           timeoutMs: 15_000,
         });
@@ -609,7 +597,7 @@ export const portalDocumentClient = {
       }
     } catch (err: any) {
       if (!isBackendProxyUnavailableError(err)) {
-        // Try direct Master_Akun fallback on static SPA
+        throw err;
       }
     }
 

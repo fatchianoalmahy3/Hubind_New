@@ -50,6 +50,10 @@
           "type": "object",
           "description": "Global and per-jurusan monitoring stage policy controlled by SuperAdmin (requireSequential, requireIssuedLetter, requireStudentSignature, unlockedStages 1..8, gradeStage 2..8, perJurusan map, lockedReason)"
         },
+        "raportCriteria": {
+          "type": "object",
+          "description": "Official PKL raport TP1..TP4 score-band description templates, optional catatanTemplate, and perJurusan overrides managed by Pokja Hubind."
+        },
         "updatedBy": {
           "type": "string",
           "description": "UID of the admin who last updated the workspace configuration",
