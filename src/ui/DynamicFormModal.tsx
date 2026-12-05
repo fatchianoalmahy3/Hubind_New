@@ -10,6 +10,7 @@ import { AlertCircle, Link2, Loader2, Save, X } from 'lucide-react';
 import { DynamicFormField } from './dynamic-form/DynamicFormField';
 import { normFormValue, useDynamicFormRelations } from './dynamic-form/useDynamicFormRelations';
 import { CrudLoadingOverlay, TopProgressBar } from './CrudProgressFeedback';
+import { AppleConfirmModal } from './AppleConfirmModal';
 
 interface DynamicFormModalProps<T = any> {
   isOpen: boolean;
@@ -53,6 +54,9 @@ export function DynamicFormModal<T extends Record<string, any>>({
   const [manualFields, setManualFields] = useState<Record<string, boolean>>({});
   const [imageUrlInputKey, setImageUrlInputKey] = useState<string | null>(null);
   const [openAutocompleteKey, setOpenAutocompleteKey] = useState<string | null>(null);
+  const [pendingPayload, setPendingPayload] = useState<T | null>(null);
+  const [confirmSubmitting, setConfirmSubmitting] = useState(false);
+  const [confirmError, setConfirmError] = useState<string | null>(null);
 
   // Late-bound refs filled from relations hook for submit & validation callbacks
   const relationsRef = React.useRef<ReturnType<typeof useDynamicFormRelations<T>> | null>(null);
@@ -171,8 +175,8 @@ export function DynamicFormModal<T extends Record<string, any>>({
         }
       }
 
-      await onSubmit(payload as T);
-      onClose();
+      setConfirmError(null);
+      setPendingPayload(payload as T);
     },
     (formValues): Record<string, string> => {
       const rel = relationsRef.current;
@@ -287,16 +291,54 @@ export function DynamicFormModal<T extends Record<string, any>>({
     resetForm,
     openAutocompleteKey,
     setOpenAutocompleteKey,
-    onResetLocalUi: () => setManualFields({}),
+    onResetLocalUi: () => {
+      setManualFields({});
+      setPendingPayload(null);
+      setConfirmError(null);
+      setConfirmSubmitting(false);
+    },
   });
   relationsRef.current = relations;
 
   if (!isOpen) return null;
 
+  const isBusy = submitting || confirmSubmitting;
+  const isEditing = Boolean((initialData as any)?.id);
+  const targetTable = tableName || effectiveMeta?.tableName || '';
+  const pendingSummaryLabel = String(
+    (pendingPayload as any)?.namaSiswa ||
+      (pendingPayload as any)?.nama ||
+      (pendingPayload as any)?.namaDudi ||
+      (pendingPayload as any)?.namaKelas ||
+      (pendingPayload as any)?.dudiTujuan ||
+      (pendingPayload as any)?.judul ||
+      (pendingPayload as any)?.nis ||
+      ''
+  ).trim();
+  const displaySubmitError = confirmError || submitError;
+
+  const handleConfirmSave = async () => {
+    if (!pendingPayload || confirmSubmitting) return;
+    setConfirmSubmitting(true);
+    setConfirmError(null);
+    try {
+      await onSubmit(pendingPayload);
+      setPendingPayload(null);
+      onClose();
+    } catch (err: any) {
+      setConfirmError(
+        err?.message || 'Gagal menyimpan data ke Cloud Server. Periksa koneksi atau isi formulir.'
+      );
+      setPendingPayload(null);
+    } finally {
+      setConfirmSubmitting(false);
+    }
+  };
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/50 backdrop-blur-[2px]"
-      onClick={!submitting ? onClose : undefined}
+      onClick={!isBusy ? onClose : undefined}
     >
       <div
         className="relative bg-white rounded-xl shadow-xl w-full max-w-2xl overflow-hidden border border-slate-200 flex flex-col max-h-[90vh]"
@@ -312,7 +354,7 @@ export function DynamicFormModal<T extends Record<string, any>>({
           </div>
           <button
             type="button"
-            disabled={submitting}
+            disabled={isBusy}
             onClick={onClose}
             className="w-9 h-9 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-200/80 flex items-center justify-center transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40 disabled:opacity-40 disabled:cursor-not-allowed"
             aria-label="Tutup modal"
@@ -322,14 +364,14 @@ export function DynamicFormModal<T extends Record<string, any>>({
         </div>
 
         <TopProgressBar
-          active={submitting || relations.loadingRelations}
+          active={isBusy || relations.loadingRelations}
           label="Menyinkronkan form dengan Cloud Server"
         />
 
         {/* Form with Scrollable Body + Fixed Footer */}
         <form onSubmit={handleSubmit} className="flex-1 flex flex-col min-h-0">
           <div className="flex-1 overflow-y-auto p-6 space-y-4">
-            {submitError && (
+            {displaySubmitError && (
               <div
                 role="alert"
                 className="bg-rose-50 border border-rose-200 text-rose-800 rounded-lg px-3.5 py-2.5 text-xs flex items-start gap-2"
@@ -337,7 +379,7 @@ export function DynamicFormModal<T extends Record<string, any>>({
                 <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
                 <div className="min-w-0">
                   <div className="font-bold">Gagal Menyimpan Data</div>
-                  <div className="text-rose-700 mt-0.5 break-words">{submitError}</div>
+                  <div className="text-rose-700 mt-0.5 break-words">{displaySubmitError}</div>
                 </div>
               </div>
             )}
@@ -450,32 +492,48 @@ export function DynamicFormModal<T extends Record<string, any>>({
             <button
               type="button"
               onClick={onClose}
-              disabled={submitting}
+              disabled={isBusy}
               className="h-9 px-4 border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 rounded-lg text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
             >
               Batal
             </button>
             <button
               type="submit"
-              disabled={submitting}
+              disabled={isBusy}
               className="h-9 inline-flex items-center gap-1.5 px-5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold disabled:opacity-60 disabled:cursor-not-allowed transition-colors cursor-pointer whitespace-nowrap"
             >
-              {submitting ? (
+              {isBusy ? (
                 <Loader2 className="w-4 h-4 animate-spin shrink-0" />
               ) : (
                 <Save className="w-4 h-4 shrink-0" />
               )}
-              <span>{submitting ? 'Menyimpan...' : 'Simpan Data'}</span>
+              <span>{isBusy ? 'Menyimpan...' : 'Simpan Data'}</span>
             </button>
           </div>
         </form>
 
         <CrudLoadingOverlay
-          visible={submitting}
+          visible={isBusy}
           title="Menyimpan Data ke Cloud Server..."
           subtitle="Mohon tunggu sejenak sementara data divalidasi dan disinkronkan."
         />
       </div>
+
+      <AppleConfirmModal
+        isOpen={Boolean(pendingPayload)}
+        onClose={() => !confirmSubmitting && setPendingPayload(null)}
+        onConfirm={() => void handleConfirmSave()}
+        title={isEditing ? 'Konfirmasi Perubahan Data?' : 'Konfirmasi Tambah Data Baru?'}
+        description={
+          pendingSummaryLabel
+            ? `Data "${pendingSummaryLabel}" akan disimpan ke Database Cloud Server dan relasi terkait akan disinkronkan otomatis.`
+            : 'Perubahan data akan disimpan ke Database Cloud Server dan relasi terkait akan disinkronkan otomatis.'
+        }
+        sheetName={targetTable}
+        confirmText={isEditing ? 'Ya, Simpan Perubahan' : 'Ya, Simpan Data'}
+        variant="primary"
+        loading={confirmSubmitting}
+      />
     </div>
   );
 }

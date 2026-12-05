@@ -176,7 +176,10 @@ export const GasScriptModal: React.FC<GasScriptModalProps> = ({ isOpen, onClose 
                   Tempel masing-masing isi modul di bawah ke file yang sesuai &rarr; tekan <b>Simpan semua (Ctrl+S)</b>. Pastikan tidak ada fungsi duplikat di file lama.
                 </li>
                 <li>
-                  Buka file <code>03_RelationalMigration</code>, pilih fungsi <code>setupRelationalFormulasAndMigrate</code> di toolbar atas &rarr; klik <b>Run</b> 1x untuk backfill <code>ID_DUDI</code> / <code>ID_Guru</code> / <code>ID_Penempatan</code> lintas sheet dan menanamkan seluruh <code>ARRAYFORMULA</code> Baris-1 (<code>;</code> + <code>HSTACK</code>).
+                  Buka file <code>03_RelationalMigration</code>, pilih fungsi <code>setupRelationalFormulasAndMigrate</code> di toolbar atas &rarr; klik <b>Run</b> 1x untuk backfill relasi &amp; menanam <code>ARRAYFORMULA</code>.
+                </li>
+                <li>
+                  <b>Wajib agar Cetak PDF &amp; Drive berhasil:</b> Buka file <code>04_PdfAndYearlyRollover</code>, pilih fungsi <code>authorizeDriveAndDocsPermissions</code> &rarr; klik <b>Run</b> 1x &rarr; klik <b>Review Permissions</b> &rarr; pilih akun Google &rarr; klik <b>Allow</b> agar skrip memiliki izin Google Drive &amp; Docs.
                 </li>
                 <li>
                   Klik <b>Deploy</b> &rarr; <b>Manage deployments</b> &rarr; ikon Edit &rarr; Version: <b>New version</b> (Execute as: <b>Me</b>, Who has access: <b>Anyone</b>) &rarr; <b>Deploy</b>.

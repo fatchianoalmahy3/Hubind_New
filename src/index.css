@@ -41,6 +41,10 @@
   table {
     font-variant-numeric: tabular-nums;
   }
+
+  .font-serif {
+    font-synthesis-weight: auto;
+  }
 }
 
 @keyframes hubinShimmer {
@@ -277,8 +281,12 @@
     page-break-inside: avoid !important;
   }
 
-  #hubin-print-portal table {
+  #hubin-print-portal table:not(.hubin-compact-table) {
     width: 100% !important;
+    border-collapse: collapse !important;
+  }
+
+  #hubin-print-portal table.hubin-compact-table {
     border-collapse: collapse !important;
   }
 

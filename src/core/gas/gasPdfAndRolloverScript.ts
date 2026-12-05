@@ -1,10 +1,31 @@
 export function buildGasPdfAndRolloverCode(): string {
   return `/**
  * ============================================================================
- * FILE 04: GENERATOR SPREADSHEET TAHUNAN & CETAK PDF SURAT / MONITORING
+ * FILE 04: GENERATOR DATABASE TAHUNAN & CETAK PDF SURAT / MONITORING
  * Bagian dari Google Apps Script SI-HUBIN SMK PGRI 2 Ponorogo (4 File Modular)
  * ============================================================================
  */
+
+/**
+ * Jalankan fungsi ini 1x dari editor Apps Script (Klik Run -> Review Permissions -> Allow)
+ * untuk mengotorisasi akses Google Drive & Google Docs sebelum memanggil fitur Generate PDF.
+ */
+function authorizeDriveAndDocsPermissions() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const rootName = DriveApp.getRootFolder().getName();
+  const archiveIt = DriveApp.getFoldersByName('Arsip Hubin SMK PGRI 2 Ponorogo');
+  const docElementRef = DocumentApp.ElementType.PARAGRAPH;
+  const info = {
+    success: true,
+    spreadsheetName: ss ? ss.getName() : '-',
+    driveRoot: rootName,
+    archiveExists: archiveIt.hasNext(),
+    docsApiReady: Boolean(docElementRef),
+    authorizedAt: new Date().toISOString(),
+  };
+  Logger.log('Otorisasi DriveApp & DocumentApp berhasil: ' + JSON.stringify(info));
+  return info;
+}
 
 function handleCreateYearlySpreadsheet(body) {
   const year = String(body.year || '2026/2027').trim();
@@ -120,7 +141,11 @@ function handleGenerateSuratIzinPdf(body) {
 
   const safeNama = String(p.namaSiswa || 'Siswa').replace(/[^a-zA-Z0-9 _-]/g, '').trim() || 'Siswa';
   const safeDudi = String(p.dudiTujuan || 'DUDI').replace(/[^a-zA-Z0-9 _-]/g, '').trim() || 'DUDI';
-  const baseTitle = 'Surat_Permohonan_PKL_' + safeNama + '_' + safeDudi + '_' + Date.now();
+  const isLeavePermit =
+    String(p.sourceSheet || '').trim() === 'Data_Perizinan_PKL' ||
+    (!String(p.noPengajuan || '').trim() && (Boolean(p.noPerizinan) || Boolean(p.statusIzinOrtu)));
+
+  const baseTitle = (isLeavePermit ? 'Surat_Izin_PKL_' : 'Surat_Permohonan_PKL_') + safeNama + '_' + safeDudi + '_' + Date.now();
 
   const doc = DocumentApp.create(baseTitle);
   const docBody = doc.getBody();
@@ -148,48 +173,86 @@ function handleGenerateSuratIzinPdf(body) {
   const tglSurat = String(p.tanggalSurat || '');
   const metaPara = docBody.appendParagraph(
     'Nomor   : ' + noSurat + '\\n' +
-    'Lamp.   : 1 (satu) Berkas\\n' +
-    'Perihal : Permohonan Penempatan Praktik Kerja Industri (Prakerin)\\n' +
+    'Lamp.   : ' + (isLeavePermit ? '-' : '1 (satu) Berkas') + '\\n' +
+    'Perihal : ' + (isLeavePermit ? 'Permohonan Izin Tidak Masuk PKL' : 'Permohonan Penempatan Praktik Kerja Industri (Prakerin)') + '\\n' +
     'Tanggal : ' + tglSurat
   );
-  metaPara.editAsText().setFontSize(10);
+  metaPara.editAsText().setFontFamily('Times New Roman').setFontSize(12);
 
   docBody.appendParagraph('');
   const toPara = docBody.appendParagraph(
-    'Kepada Yth.\\nPimpinan / HRD ' + String(p.dudiTujuan || 'Mitra DUDI') + '\\n' + String(p.alamatDudi || 'Di Tempat')
+    'Kepada Yth.\\nPimpinan / Direktur ' + String(p.dudiTujuan || 'Mitra DUDI') + '\\n' + String(p.alamatDudi || 'Di Tempat')
   );
-  toPara.editAsText().setFontSize(10);
+  toPara.editAsText().setFontFamily('Times New Roman').setFontSize(12);
 
   docBody.appendParagraph('');
-  const openPara = docBody.appendParagraph(
-    'Dengan hormat,\\nDalam rangka memenuhi tuntutan kurikulum Sekolah Menengah Kejuruan serta meningkatkan keselarasan kompetensi peserta didik dengan kebutuhan Dunia Usaha dan Dunia Industri (DUDI), kami memohon kesediaan Bapak/Ibu untuk berkenan menerima peserta didik SMK PGRI 2 Ponorogo melaksanakan Praktik Kerja Industri (Prakerin) di perusahaan/instansi yang Bapak/Ibu pimpin:'
-  );
-  openPara.setAlignment(DocumentApp.HorizontalAlignment.JUSTIFY);
-  openPara.editAsText().setFontSize(10);
 
-  docBody.appendParagraph('');
-  const tbl = docBody.appendTable([
-    ['No', 'Nama Siswa', 'NIS', 'Kelas / Jurusan'],
-    ['1', String(p.namaSiswa || '-'), String(p.nis || '-'), String(p.kelas || '-') + ' / ' + String(p.jurusan || '-')]
-  ]);
-  tbl.getRow(0).editAsText().setBold(true).setFontSize(10);
-  tbl.getRow(1).editAsText().setFontSize(10);
+  if (isLeavePermit) {
+    const ketIzin = String(p.alasanIzin || p.catatanPerizinan || '').trim();
+    const openLeave = docBody.appendParagraph(
+      'Dengan hormat,\\nDengan ini kami menerangkan bahwa peserta didik kami yang sedang melaksanakan Praktik Kerja Lapangan (PKL) di perusahaan Bapak/Ibu Pimpinan:'
+    );
+    openLeave.setAlignment(DocumentApp.HorizontalAlignment.JUSTIFY);
+    openLeave.editAsText().setFontFamily('Times New Roman').setFontSize(12);
 
-  docBody.appendParagraph('');
-  const closePara = docBody.appendParagraph(
-    'Demikian surat permohonan ini kami sampaikan. Atas perhatian, kerjasama, dan bimbingan yang Bapak/Ibu berikan, kami ucapkan terima kasih.'
-  );
-  closePara.setAlignment(DocumentApp.HorizontalAlignment.JUSTIFY);
-  closePara.editAsText().setFontSize(10);
+    docBody.appendParagraph('');
+    const tblLeave = docBody.appendTable([
+      ['No', 'Nama Siswa', 'NIS', 'Kelas / Jurusan'],
+      ['1', String(p.namaSiswa || '-'), String(p.nis || '-'), String(p.kelas || '-') + ' / ' + String(p.jurusan || '-')]
+    ]);
+    tblLeave.getRow(0).editAsText().setFontFamily('Times New Roman').setBold(true).setFontSize(12);
+    tblLeave.getRow(1).editAsText().setFontFamily('Times New Roman').setFontSize(12);
 
-  docBody.appendParagraph('');
-  const signPara = docBody.appendParagraph(
-    'Ponorogo, ' + tglSurat + '\\n' +
-    String(p.kepalaSekolah || 'Kepala SMK PGRI 2 Ponorogo') + ',\\n\\n\\n\\n' +
-    '................................................\\nNIP. ..................................'
-  );
-  signPara.setAlignment(DocumentApp.HorizontalAlignment.RIGHT);
-  signPara.editAsText().setFontSize(10);
+    docBody.appendParagraph('');
+    const detailPara = docBody.appendParagraph(
+      'Kategori Izin : ' + String(p.statusIzinOrtu || '-') + '\\n' +
+      'Tanggal Izin  : ' + String(p.rentangTanggal || tglSurat || '-') + '\\n' +
+      (p.namaOrtuWali && p.namaOrtuWali !== '-' ? 'Orang Tua/Wali: ' + String(p.namaOrtuWali) + '\\n' : '') +
+      (ketIzin && ketIzin !== '-' ? 'Keterangan    : ' + ketIzin + '\\n' : '') +
+      '\\nMohon agar peserta didik tersebut di atas diberikan izin tidak masuk PKL pada waktu tersebut. Demikian atas kerja sama Bapak/Ibu kami ucapkan terima kasih.'
+    );
+    detailPara.setAlignment(DocumentApp.HorizontalAlignment.LEFT);
+    detailPara.editAsText().setFontFamily('Times New Roman').setFontSize(12);
+
+    docBody.appendParagraph('');
+    const signLeave = docBody.appendParagraph(
+      'Ponorogo, ' + tglSurat + '\\n' +
+      'Waka Hubungan Industri\\nSMK PGRI 2 Ponorogo,\\n\\n\\n\\n' +
+      'Herni Hardianto, S.Kom'
+    );
+    signLeave.setAlignment(DocumentApp.HorizontalAlignment.RIGHT);
+    signLeave.editAsText().setFontFamily('Times New Roman').setFontSize(12);
+  } else {
+    const openPara = docBody.appendParagraph(
+      'Dengan hormat,\\nDalam rangka memenuhi tuntutan kurikulum Sekolah Menengah Kejuruan serta meningkatkan keselarasan kompetensi peserta didik dengan kebutuhan Dunia Usaha dan Dunia Industri (DUDI), kami memohon kesediaan Bapak/Ibu untuk berkenan menerima peserta didik SMK PGRI 2 Ponorogo melaksanakan Praktik Kerja Industri (Prakerin) di perusahaan/instansi yang Bapak/Ibu pimpin:'
+    );
+    openPara.setAlignment(DocumentApp.HorizontalAlignment.JUSTIFY);
+    openPara.editAsText().setFontFamily('Times New Roman').setFontSize(12);
+
+    docBody.appendParagraph('');
+    const tbl = docBody.appendTable([
+      ['No', 'Nama Siswa', 'NIS', 'Kelas / Jurusan'],
+      ['1', String(p.namaSiswa || '-'), String(p.nis || '-'), String(p.kelas || '-') + ' / ' + String(p.jurusan || '-')]
+    ]);
+    tbl.getRow(0).editAsText().setFontFamily('Times New Roman').setBold(true).setFontSize(12);
+    tbl.getRow(1).editAsText().setFontFamily('Times New Roman').setFontSize(12);
+
+    docBody.appendParagraph('');
+    const closePara = docBody.appendParagraph(
+      'Demikian surat permohonan ini kami sampaikan. Atas perhatian, kerjasama, dan bimbingan yang Bapak/Ibu berikan, kami ucapkan terima kasih.'
+    );
+    closePara.setAlignment(DocumentApp.HorizontalAlignment.JUSTIFY);
+    closePara.editAsText().setFontFamily('Times New Roman').setFontSize(12);
+
+    docBody.appendParagraph('');
+    const signPara = docBody.appendParagraph(
+      'Ponorogo, ' + tglSurat + '\\n' +
+      String(p.kepalaSekolah || 'Kepala SMK PGRI 2 Ponorogo') + ',\\n\\n\\n\\n' +
+      '................................................\\nNIP. ..................................'
+    );
+    signPara.setAlignment(DocumentApp.HorizontalAlignment.RIGHT);
+    signPara.editAsText().setFontFamily('Times New Roman').setFontSize(12);
+  }
 
   doc.saveAndClose();
 

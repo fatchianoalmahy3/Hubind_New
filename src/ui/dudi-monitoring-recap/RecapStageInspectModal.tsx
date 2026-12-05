@@ -9,6 +9,7 @@ import {
 } from '../../core/utils/monitoringHelpers';
 import { AppButton, ModalShell } from '../shared';
 import {
+  ConfirmModalState,
   InspectTarget,
   StudentMatrixRow,
   VerificationStatus,
@@ -30,6 +31,7 @@ interface RecapStageInspectModalProps {
     opts?: { isBypass?: boolean }
   ) => Promise<void>;
   onConfirmSuperAdminBypassSingle: (student: StudentMatrixRow, log: StageLogEntry) => void;
+  onOpenConfirmModal: (modal: ConfirmModalState) => void;
 }
 
 export const RecapStageInspectModal: React.FC<RecapStageInspectModalProps> = ({
@@ -42,6 +44,7 @@ export const RecapStageInspectModal: React.FC<RecapStageInspectModalProps> = ({
   onClose,
   onUpdateSingleVerification,
   onConfirmSuperAdminBypassSingle,
+  onOpenConfirmModal,
 }) => {
   if (!inspectTarget) return null;
 
@@ -69,11 +72,24 @@ export const RecapStageInspectModal: React.FC<RecapStageInspectModalProps> = ({
           loading={isSaving}
           loadingLabel="Menyimpan..."
           onClick={() =>
-            onUpdateSingleVerification(
-              inspectTarget.student,
-              inspectTarget.log,
-              'Tervalidasi Kakomli'
-            )
+            onOpenConfirmModal({
+              isOpen: true,
+              title: 'Verifikasi Kakomli?',
+              description: `Status ${getStageValueByNumber(
+                inspectTarget.log.stageNum
+              )} untuk ${inspectTarget.student.namaSiswa} (${
+                inspectTarget.student.kelas
+              }) di ${inspectTarget.student.namaDudi} akan diverifikasi menjadi Tervalidasi Kakomli.`,
+              confirmText: 'Ya, Verifikasi Kakomli',
+              variant: 'primary',
+              onConfirm: async () => {
+                await onUpdateSingleVerification(
+                  inspectTarget.student,
+                  inspectTarget.log,
+                  'Tervalidasi Kakomli'
+                );
+              },
+            })
           }
         >
           Verifikasi Kakomli
@@ -101,11 +117,24 @@ export const RecapStageInspectModal: React.FC<RecapStageInspectModalProps> = ({
           loading={isSaving}
           loadingLabel="Menyimpan..."
           onClick={() =>
-            onUpdateSingleVerification(
-              inspectTarget.student,
-              inspectTarget.log,
-              'Tervalidasi Hubin'
-            )
+            onOpenConfirmModal({
+              isOpen: true,
+              title: 'Validasi Hubin?',
+              description: `Status ${getStageValueByNumber(
+                inspectTarget.log.stageNum
+              )} untuk ${inspectTarget.student.namaSiswa} (${
+                inspectTarget.student.kelas
+              }) di ${inspectTarget.student.namaDudi} akan divalidasi menjadi Tervalidasi Hubin.`,
+              confirmText: 'Ya, Validasi Hubin',
+              variant: 'success',
+              onConfirm: async () => {
+                await onUpdateSingleVerification(
+                  inspectTarget.student,
+                  inspectTarget.log,
+                  'Tervalidasi Hubin'
+                );
+              },
+            })
           }
         >
           Verifikasi Hubin

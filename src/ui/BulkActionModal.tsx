@@ -5,14 +5,13 @@ import {
   Trash2,
   Download,
   UserCheck,
-  AlertTriangle,
   Printer,
-  Loader2,
   ArrowRightLeft,
 } from 'lucide-react';
 import { GuruService } from '../services/GuruService';
 import { KelasService } from '../services/KelasService';
 import { Guru, Kelas } from '../core/types/schema';
+import { AppleConfirmModal } from './AppleConfirmModal';
 import { AppButton, ModalShell } from './shared';
 
 interface BulkActionModalProps {
@@ -43,16 +42,22 @@ export const BulkActionModal: React.FC<BulkActionModalProps> = ({
   moduleTitle,
 }) => {
   const [loading, setLoading] = useState(false);
-  const [confirmDelete, setConfirmDelete] = useState(false);
   const [guruList, setGuruList] = useState<Guru[]>([]);
   const [selectedTeacher, setSelectedTeacher] = useState('');
   const [kelasList, setKelasList] = useState<Kelas[]>([]);
   const [selectedKelas, setSelectedKelas] = useState('');
   const [selectedStatus, setSelectedStatus] = useState('Sedang Berjalan');
+  const [pendingAction, setPendingAction] = useState<{
+    title: string;
+    description: string;
+    confirmText: string;
+    variant: 'primary' | 'success';
+    run: () => Promise<void>;
+  } | null>(null);
 
   useEffect(() => {
     if (!isOpen) {
-      setConfirmDelete(false);
+      setPendingAction(null);
       return;
     }
     if (onBulkAssignTeacher) {
@@ -79,56 +84,55 @@ export const BulkActionModal: React.FC<BulkActionModalProps> = ({
     }
   }, [isOpen, onBulkAssignTeacher, onBulkUpdateSiswaKelas]);
 
-  const handleDelete = async () => {
-    if (!onBulkDelete) return;
-    setLoading(true);
-    try {
-      await onBulkDelete();
-      onClose();
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleApprove = async () => {
-    if (!onBulkApprove) return;
-    setLoading(true);
-    try {
-      await onBulkApprove();
-      onClose();
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleAssign = async () => {
+  const handleAssign = () => {
     if (!onBulkAssignTeacher || !selectedTeacher.trim()) return;
-    setLoading(true);
-    try {
-      await onBulkAssignTeacher(selectedTeacher.trim());
-      onClose();
-    } finally {
-      setLoading(false);
-    }
+    const targetTeacher = selectedTeacher.trim();
+    setPendingAction({
+      title: `Tugaskan ${selectedCount} Data ke Guru Pendamping?`,
+      description: `Sebanyak ${selectedCount} data terpilih akan diperbarui pembimbingnya menjadi "${targetTeacher}" di Database Cloud Server.`,
+      confirmText: 'Ya, Tugaskan Massal',
+      variant: 'primary',
+      run: async () => {
+        await onBulkAssignTeacher(targetTeacher);
+      },
+    });
   };
 
-  const handleUpdateKelas = async () => {
+  const handleUpdateKelas = () => {
     if (!onBulkUpdateSiswaKelas || !selectedKelas.trim()) return;
-    const matched = kelasList.find((k) => k.namaKelas === selectedKelas.trim());
-    setLoading(true);
-    try {
-      await onBulkUpdateSiswaKelas(selectedKelas.trim(), matched?.jurusan);
-      onClose();
-    } finally {
-      setLoading(false);
-    }
+    const targetKelas = selectedKelas.trim();
+    const matched = kelasList.find((k) => k.namaKelas === targetKelas);
+    setPendingAction({
+      title: `Pindahkan ${selectedCount} Siswa ke Kelas ${targetKelas}?`,
+      description: `Data kelas${matched?.jurusan ? ` dan jurusan (${matched.jurusan})` : ''} untuk ${selectedCount} siswa terpilih akan diperbarui di Cloud Server.`,
+      confirmText: 'Ya, Pindahkan Kelas',
+      variant: 'primary',
+      run: async () => {
+        await onBulkUpdateSiswaKelas(targetKelas, matched?.jurusan);
+      },
+    });
   };
 
-  const handleUpdatePlacementStatus = async () => {
+  const handleUpdatePlacementStatus = () => {
     if (!onBulkUpdatePlacementStatus || !selectedStatus) return;
+    const targetStatus = selectedStatus;
+    setPendingAction({
+      title: `Ubah Status PKL ${selectedCount} Siswa Menjadi "${targetStatus}"?`,
+      description: `Perubahan status penempatan massal akan disimpan ke Cloud Server dan memperbarui rekap kuota/bimbingan terkait.`,
+      confirmText: 'Ya, Ubah Status',
+      variant: 'success',
+      run: async () => {
+        await onBulkUpdatePlacementStatus(targetStatus);
+      },
+    });
+  };
+
+  const handleConfirmPendingAction = async () => {
+    if (!pendingAction || loading) return;
     setLoading(true);
     try {
-      await onBulkUpdatePlacementStatus(selectedStatus);
+      await pendingAction.run();
+      setPendingAction(null);
       onClose();
     } finally {
       setLoading(false);
@@ -136,42 +140,38 @@ export const BulkActionModal: React.FC<BulkActionModalProps> = ({
   };
 
   return (
-    <ModalShell
-      isOpen={isOpen}
-      onClose={onClose}
-      title="Aksi Massal"
-      subtitle={`${selectedCount} baris terpilih pada ${moduleTitle}`}
-      icon={Layers}
-      maxWidthClass="max-w-md"
-      loading={loading}
-      progressLabel="Memproses aksi massal di Cloud Server"
-      overlayTone={confirmDelete ? 'rose' : 'blue'}
-      overlayTitle={
-        confirmDelete
-          ? 'Menghapus Data Terpilih di Cloud Server...'
-          : 'Memproses Aksi Massal di Cloud Server...'
-      }
-      bodyClassName="p-5 space-y-2.5 overflow-y-auto"
-      footer={
-        <AppButton variant="secondary" disabled={loading} onClick={onClose}>
-          Tutup
-        </AppButton>
-      }
-    >
-      {onBulkApprove && (
-        <button
-          type="button"
-          onClick={handleApprove}
-          disabled={loading}
-          className="w-full min-h-12 flex items-center gap-3 p-3.5 bg-white hover:bg-emerald-50/70 border border-slate-200 hover:border-emerald-300 rounded-xl text-left transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-        >
-          <div className="w-9 h-9 bg-emerald-50 text-emerald-600 rounded-lg flex items-center justify-center shrink-0">
-            {loading ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : (
+    <>
+      <ModalShell
+        isOpen={isOpen}
+        onClose={onClose}
+        title="Aksi Massal"
+        subtitle={`${selectedCount} baris terpilih pada ${moduleTitle}`}
+        icon={Layers}
+        maxWidthClass="max-w-md"
+        loading={loading}
+        progressLabel="Memproses aksi massal di Cloud Server"
+        overlayTone="blue"
+        overlayTitle="Memproses Aksi Massal di Cloud Server..."
+        bodyClassName="p-5 space-y-2.5 overflow-y-auto"
+        footer={
+          <AppButton variant="secondary" disabled={loading} onClick={onClose}>
+            Tutup
+          </AppButton>
+        }
+      >
+        {onBulkApprove && (
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              void onBulkApprove();
+            }}
+            disabled={loading}
+            className="w-full min-h-12 flex items-center gap-3 p-3.5 bg-white hover:bg-emerald-50/70 border border-slate-200 hover:border-emerald-300 rounded-xl text-left transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            <div className="w-9 h-9 bg-emerald-50 text-emerald-600 rounded-lg flex items-center justify-center shrink-0">
               <CheckCircle2 className="w-4 h-4" />
-            )}
-          </div>
+            </div>
           <div className="min-w-0">
             <div className="text-xs font-bold text-slate-900">Setujui Massal (ACC Kakomli)</div>
             <div className="text-[11px] text-slate-500 mt-0.5">
@@ -338,55 +338,42 @@ export const BulkActionModal: React.FC<BulkActionModalProps> = ({
 
       {onBulkDelete && (
         <div className="pt-2 border-t border-slate-100">
-          {!confirmDelete ? (
-            <button
-              type="button"
-              disabled={loading}
-              onClick={() => setConfirmDelete(true)}
-              className="w-full min-h-12 flex items-center gap-3 p-3.5 bg-white hover:bg-rose-50 border border-rose-200 rounded-xl text-left transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              <div className="w-9 h-9 bg-rose-50 text-rose-600 rounded-lg flex items-center justify-center shrink-0">
-                <Trash2 className="w-4 h-4" />
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => {
+              onClose();
+              void onBulkDelete();
+            }}
+            className="w-full min-h-12 flex items-center gap-3 p-3.5 bg-white hover:bg-rose-50 border border-rose-200 rounded-xl text-left transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            <div className="w-9 h-9 bg-rose-50 text-rose-600 rounded-lg flex items-center justify-center shrink-0">
+              <Trash2 className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-rose-800 tabular-nums">
+                Hapus {selectedCount} Data Terpilih
               </div>
-              <div className="min-w-0">
-                <div className="text-xs font-bold text-rose-800 tabular-nums">
-                  Hapus {selectedCount} Data Terpilih
-                </div>
-                <div className="text-[11px] text-rose-600 mt-0.5">
-                  Memerlukan konfirmasi keamanan sebelum penghapusan
-                </div>
-              </div>
-            </button>
-          ) : (
-            <div className="p-4 bg-rose-50 border border-rose-200 rounded-xl text-center space-y-3">
-              <div className="flex items-center justify-center gap-1.5 text-rose-900 font-bold text-xs tabular-nums">
-                <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
-                <span>Yakin ingin menghapus {selectedCount} baris?</span>
-              </div>
-              <p className="text-[11px] text-rose-700">
-                Data yang dihapus akan disinkronkan ke Cloud Server.
-              </p>
-              <div className="flex items-center justify-center gap-2">
-                <AppButton
-                  variant="roseSoft"
-                  disabled={loading}
-                  onClick={() => setConfirmDelete(false)}
-                >
-                  Batal
-                </AppButton>
-                <AppButton
-                  variant="danger"
-                  loading={loading}
-                  loadingLabel="Menghapus..."
-                  onClick={handleDelete}
-                >
-                  Ya, Hapus Sekarang
-                </AppButton>
+              <div className="text-[11px] text-rose-600 mt-0.5">
+                Memerlukan konfirmasi keamanan sebelum penghapusan
               </div>
             </div>
-          )}
+          </button>
         </div>
       )}
-    </ModalShell>
+      </ModalShell>
+
+      <AppleConfirmModal
+        isOpen={Boolean(pendingAction)}
+        onClose={() => !loading && setPendingAction(null)}
+        onConfirm={() => void handleConfirmPendingAction()}
+        title={pendingAction?.title || 'Konfirmasi Aksi Massal?'}
+        description={pendingAction?.description || ''}
+        sheetName={moduleTitle}
+        confirmText={pendingAction?.confirmText || 'Ya, Terapkan'}
+        variant={pendingAction?.variant || 'primary'}
+        loading={loading}
+      />
+    </>
   );
 };

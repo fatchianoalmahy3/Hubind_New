@@ -25,6 +25,7 @@ export class ToastManager {
   private dismissTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingSafetyTimer: ReturnType<typeof setTimeout> | null = null;
   private static readonly AUTO_DISMISS_MS = 3800;
+  private static readonly QUEUE_DRAIN_MS = 1850;
   private static readonly PENDING_TIMEOUT_MS = 28000;
 
   private constructor() {}
@@ -89,9 +90,11 @@ export class ToastManager {
       return;
     }
 
+    const duration =
+      this.queue.length > 0 ? ToastManager.QUEUE_DRAIN_MS : ToastManager.AUTO_DISMISS_MS;
     this.dismissTimer = setTimeout(() => {
       this.dismiss(targetId);
-    }, ToastManager.AUTO_DISMISS_MS);
+    }, duration);
   }
 
   private promoteNextFromQueue() {
@@ -130,6 +133,15 @@ export class ToastManager {
     } else {
       // Queue behind active toast so only 1 toast is visible at a time
       this.queue.push(newToast);
+      if (this.activeToast.type !== 'pending' && this.queue.length === 1) {
+        const activeId = this.activeToast.id;
+        if (this.dismissTimer !== null) {
+          clearTimeout(this.dismissTimer);
+        }
+        this.dismissTimer = setTimeout(() => {
+          this.dismiss(activeId);
+        }, ToastManager.QUEUE_DRAIN_MS);
+      }
       this.notify();
     }
 

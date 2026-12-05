@@ -7,6 +7,7 @@ import { KelasService } from './KelasService';
 import { SiswaPklService } from './SiswaPklService';
 import { SiswaService } from './SiswaService';
 import { GoogleSheetClient } from '../core/GoogleSheetClient';
+import { ToastManager } from '../core/ToastManager';
 import { generateJurusanCode } from '../core/utils/autoIdHelpers';
 import {
   getCanonicalNisDigits,
@@ -83,6 +84,21 @@ export class RelationSyncService {
     this.invalidatePortalCachesIfNeeded(moduleId);
 
     if (serverRes.handledByServer) {
+      const s = serverRes.summary;
+      const totalChanges = s
+        ? (s.updatedPlacements || 0) +
+          (s.updatedDudi || 0) +
+          (s.updatedGuru || 0) +
+          (s.updatedJurusan || 0) +
+          (s.updatedKelas || 0)
+        : 0;
+      if (totalChanges > 0) {
+        ToastManager.getInstance().show(
+          'Relasi Data Tersinkron di Cloud Server',
+          'info',
+          `Rekap kuota & data terkait (${totalChanges} entri) otomatis diperbarui di Cloud Server.`
+        );
+      }
       return;
     }
 

@@ -13,8 +13,15 @@ import { StageEditConfirmModal } from './monitoring-portal/StageEditConfirmModal
 import { BatchValidationPopupModal } from './monitoring-portal/BatchValidationPopupModal';
 import { useTeacherMonitoring } from './monitoring-portal/useTeacherMonitoring';
 import { CrudLoadingOverlay, TopProgressBar } from './CrudProgressFeedback';
+import { AppleConfirmModal } from './AppleConfirmModal';
 import { PWAInstallGate } from './PWAInstallGate';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import {
+  PORTAL_PROGRESS_TAB_KEY,
+  readPortalSessionJson,
+  removePortalSessionKey,
+  writePortalSessionJson,
+} from './monitoring-portal/hooks/portalSessionStorage';
 
 interface TeacherMonitoringPortalProps {
   isOpen: boolean;
@@ -39,11 +46,39 @@ export const TeacherMonitoringPortal: React.FC<TeacherMonitoringPortalProps> = (
     ? 'monitoring'
     : 'dudi';
 
+  const updateShowProgressTab = (next: boolean | ((prev: boolean) => boolean)) => {
+    setShowProgressTab((prev) => {
+      const resolved = typeof next === 'function' ? next(prev) : next;
+      if (m.isPinVerified && m.selectedPetugasId) {
+        if (resolved) {
+          writePortalSessionJson(PORTAL_PROGRESS_TAB_KEY, {
+            showProgressTab: true,
+            petugasId: m.selectedPetugasId,
+            timestamp: Date.now(),
+          });
+        } else {
+          removePortalSessionKey(PORTAL_PROGRESS_TAB_KEY);
+        }
+      }
+      return resolved;
+    });
+  };
+
   useEffect(() => {
     if (!m.isPinVerified) {
       setShowProgressTab(false);
+      return;
     }
-  }, [m.isPinVerified]);
+    const savedTab = readPortalSessionJson<{ showProgressTab?: boolean; petugasId?: string }>(
+      PORTAL_PROGRESS_TAB_KEY
+    );
+    if (
+      savedTab?.showProgressTab &&
+      (!savedTab.petugasId || savedTab.petugasId === m.selectedPetugasId)
+    ) {
+      setShowProgressTab(true);
+    }
+  }, [m.isPinVerified, m.selectedPetugasId]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -84,6 +119,11 @@ export const TeacherMonitoringPortal: React.FC<TeacherMonitoringPortalProps> = (
           e.preventDefault();
           return;
         }
+        if (m.pendingSaveConfirm) {
+          e.preventDefault();
+          m.cancelPendingSave();
+          return;
+        }
         if (m.pendingBatchValidationPopup) {
           e.preventDefault();
           m.dismissBatchValidationPopup();
@@ -99,7 +139,6 @@ export const TeacherMonitoringPortal: React.FC<TeacherMonitoringPortalProps> = (
           m.cancelStageEditConfirm();
           return;
         }
-        onClose();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -108,13 +147,14 @@ export const TeacherMonitoringPortal: React.FC<TeacherMonitoringPortalProps> = (
     isOpen,
     isSaveLocked,
     m.saveReceipt,
+    m.pendingSaveConfirm,
+    m.cancelPendingSave,
     m.pendingBatchValidationPopup,
     m.activeFocusStudentKey,
     m.pendingEditConfirm,
     m.dismissBatchValidationPopup,
     m.closeStudentFocus,
     m.cancelStageEditConfirm,
-    onClose,
   ]);
 
   if (!isOpen) return null;
@@ -134,24 +174,19 @@ export const TeacherMonitoringPortal: React.FC<TeacherMonitoringPortalProps> = (
     onClose();
   };
 
-  const handleBackdropClick = () => {
-    if (isSaveLocked || m.saveReceipt || (m.isPinVerified && m.currentStep === 3)) return;
-    handleSafeClose();
-  };
-
   const handleChangePortalTab = (tab: PortalMobileTab) => {
     if (isSaveLocked) return;
     if (tab === 'dudi') {
-      setShowProgressTab(false);
+      updateShowProgressTab(false);
       m.setCurrentStep(2);
       return;
     }
     if (tab === 'monitoring') {
       if (m.selectedDudi) {
-        setShowProgressTab(false);
+        updateShowProgressTab(false);
         m.setCurrentStep(3);
       } else {
-        setShowProgressTab(false);
+        updateShowProgressTab(false);
         m.setCurrentStep(2);
         ToastManager.getInstance().show(
           'Pilih DUDI Terlebih Dahulu',
@@ -161,14 +196,11 @@ export const TeacherMonitoringPortal: React.FC<TeacherMonitoringPortalProps> = (
       }
       return;
     }
-    setShowProgressTab(true);
+    updateShowProgressTab(true);
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-0 sm:p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200"
-      onClick={handleBackdropClick}
-    >
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-0 sm:p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200">
       <div
         className="relative bg-white rounded-none sm:rounded-3xl shadow-2xl border border-slate-200/90 w-full max-w-3xl h-[100dvh] sm:h-auto sm:max-h-[94vh] flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
@@ -200,7 +232,7 @@ export const TeacherMonitoringPortal: React.FC<TeacherMonitoringPortalProps> = (
                 <button
                   type="button"
                   disabled={isSaveLocked}
-                  onClick={() => setShowProgressTab((v) => !v)}
+                  onClick={() => updateShowProgressTab((v) => !v)}
                   className={`hidden sm:inline-flex min-h-[36px] px-3 py-1.5 text-[11px] font-semibold rounded-lg border items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-40 whitespace-nowrap ${
                     showProgressTab
                       ? 'bg-blue-600 border-blue-600 text-white'
@@ -214,7 +246,7 @@ export const TeacherMonitoringPortal: React.FC<TeacherMonitoringPortalProps> = (
                   type="button"
                   disabled={isSaveLocked}
                   onClick={() => {
-                    setShowProgressTab(false);
+                    updateShowProgressTab(false);
                     m.handlePetugasLogout();
                   }}
                   className="hidden sm:inline-flex min-h-[36px] px-3 py-1.5 text-[11px] font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg hover:bg-rose-100 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
@@ -370,7 +402,7 @@ export const TeacherMonitoringPortal: React.FC<TeacherMonitoringPortalProps> = (
                 }
               }}
               onLogout={() => {
-                setShowProgressTab(false);
+                updateShowProgressTab(false);
                 m.handlePetugasLogout();
               }}
             />
@@ -385,7 +417,7 @@ export const TeacherMonitoringPortal: React.FC<TeacherMonitoringPortalProps> = (
               activeDudiId={m.selectedDudi?.id}
               activeDudiNama={m.selectedDudi?.nama}
               onSelectDudi={(dudi) => {
-                setShowProgressTab(false);
+                updateShowProgressTab(false);
                 void m.handleSelectDudi(dudi);
               }}
             />
@@ -556,7 +588,7 @@ export const TeacherMonitoringPortal: React.FC<TeacherMonitoringPortalProps> = (
           onStayHere={() => m.handleContinueAfterSave('stay')}
           onClosePortal={() =>
             m.handleContinueAfterSave('close', () => {
-              setShowProgressTab(false);
+              updateShowProgressTab(false);
               m.backToDudiList();
             })
           }
@@ -632,6 +664,19 @@ export const TeacherMonitoringPortal: React.FC<TeacherMonitoringPortalProps> = (
           onSubmit={m.handleSaveDudiPopup}
         />
       </div>
+
+      <AppleConfirmModal
+        isOpen={Boolean(m.pendingSaveConfirm)}
+        onClose={m.cancelPendingSave}
+        onConfirm={() => void m.confirmPendingSave()}
+        title={m.pendingSaveConfirm?.title || 'Konfirmasi Simpan Data?'}
+        description={m.pendingSaveConfirm?.description || ''}
+        sheetName="Monitoring_5_Tahap"
+        confirmText={m.pendingSaveConfirm?.confirmText || 'Ya, Simpan'}
+        variant={m.pendingSaveConfirm?.variant || 'success'}
+        loading={m.submitting || m.savingGradeEdit}
+        zIndexClass="z-[90]"
+      />
     </div>
   );
 };

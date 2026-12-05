@@ -406,6 +406,7 @@ export async function buildPerizinanWaModalState(
     phoneInput: cleanDudiPhone,
     alamat,
     pdfUrl: existingPdfUrl,
+    pdfError: '',
     generatingPdf: false,
     message,
   };

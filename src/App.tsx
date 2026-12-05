@@ -51,6 +51,9 @@ const DigitalRaportVerificationPage = lazy(() =>
     default: m.DigitalRaportVerificationPage,
   }))
 );
+const LoginModal = lazy(() =>
+  import('./ui/LoginModal').then((m) => ({ default: m.LoginModal }))
+);
 
 const UI_SESSION_KEY = 'hubin_ui_session';
 
@@ -84,16 +87,6 @@ function writeSavedUiSession(data: SavedUiSession) {
   }
 }
 
-function clearSavedUiSession() {
-  if (typeof window === 'undefined') return;
-  try {
-    window.sessionStorage.removeItem(UI_SESSION_KEY);
-    window.localStorage.removeItem(UI_SESSION_KEY);
-  } catch {
-    // ignore
-  }
-}
-
 function resolveInitialUiState() {
   const savedSession = typeof window !== 'undefined' ? getStoredAdminSession() : null;
   const savedUi = readSavedUiSession();
@@ -113,15 +106,13 @@ function resolveInitialUiState() {
     initialPortal = 'pengajuan';
   } else if (hash.startsWith('#/admin')) {
     const hashMod = hash.replace(/^#\/admin\/?/, '').split('?')[0].trim();
-    if (initialUser) {
-      initialAppMode = 'admin';
-      if (hashMod) {
-        initialModule = hashMod;
-      }
+    initialAppMode = 'admin';
+    if (hashMod) {
+      initialModule = hashMod;
     }
   } else if (savedUi.activePortal === 'monitoring' || savedUi.activePortal === 'pengajuan') {
     initialPortal = savedUi.activePortal;
-  } else if (initialUser && savedUi.appMode === 'admin') {
+  } else if (savedUi.appMode === 'admin') {
     initialAppMode = 'admin';
   }
 
@@ -240,7 +231,7 @@ export default function App() {
       targetHash = '#/monitoring';
     } else if (modals.activePortal === 'pengajuan') {
       targetHash = '#/pengajuan';
-    } else if (appMode === 'admin' && currentUser) {
+    } else if (appMode === 'admin') {
       targetHash = `#/admin/${currentModule}`;
     } else {
       const curr = window.location.hash || '';
@@ -256,7 +247,7 @@ export default function App() {
         window.location.hash = targetHash;
       }
     }
-  }, [appMode, currentModule, userRole, currentUser, modals.activePortal, verifyTarget]);
+  }, [appMode, currentModule, userRole, modals.activePortal, verifyTarget]);
 
   const handleOpenCertificateVerify = useCallback(
     (nis: string, idPenempatan?: string, tab: 'raport' | 'sertifikat' = 'sertifikat') => {
@@ -309,9 +300,8 @@ export default function App() {
       setUserRole(savedSession.user.role);
       void LocalAccountAuthService.verifyBackendSession().then(({ valid, user }) => {
         if (!valid) {
-          clearSavedUiSession();
+          clearAdminSession();
           setCurrentUser(null);
-          setAppMode('landing');
         } else if (user) {
           setCurrentUser(user);
           setUserRole(user.role as UserRole);
@@ -319,12 +309,33 @@ export default function App() {
       });
     } else {
       setCurrentUser(null);
-      setAppMode('landing');
     }
     setAuthReady(true);
 
+    const handleVisibilityChange = () => {
+      if (typeof document === 'undefined' || document.visibilityState !== 'visible') return;
+      const latestSession = getStoredAdminSession();
+      if (!latestSession?.user) return;
+      void LocalAccountAuthService.verifyBackendSession().then(({ valid, user }) => {
+        if (!valid) {
+          clearAdminSession();
+          setCurrentUser(null);
+        } else if (user) {
+          setCurrentUser(user);
+          setUserRole(user.role as UserRole);
+        }
+      });
+    };
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+    }
+
     return () => {
       unsubConfig();
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      }
     };
   }, []);
 
@@ -431,13 +442,19 @@ export default function App() {
     } catch {
       // ignore if auth chunk fails or already signed out
     }
-    clearSavedUiSession();
+    modals.closeOverlay();
+    writeSavedUiSession({
+      appMode: 'admin',
+      currentModule,
+      userRole,
+      activePortal: null,
+    });
     setCurrentUser(null);
-    setAppMode('landing');
+    setAppMode('admin');
     ToastManager.getInstance().show(
       'Sesi Berakhir',
       'info',
-      'Anda telah keluar dari portal pengelola.'
+      'Anda telah keluar. Silakan login kembali di Portal Pengelola.'
     );
   };
 
@@ -649,7 +666,7 @@ export default function App() {
           />
         </Suspense>
       ) : requiresMobileInstallGate &&
-      ((appMode === 'admin' && currentUser) || modals.activeOverlay === 'login') ? (
+      (appMode === 'admin' || modals.activeOverlay === 'login') ? (
         <PWAInstallGate
           targetTitle="Portal Pengelola Hubin"
           targetDescription="Akses Dashboard Pengelola dari perangkat mobile wajib melalui aplikasi terpasang Hubind PKL di layar utama HP Anda."
@@ -663,7 +680,7 @@ export default function App() {
           <RefreshCw className="w-6 h-6 animate-spin text-blue-600" />
           <span className="text-xs font-semibold">Memulihkan sesi Admin Hubin...</span>
         </div>
-      ) : appMode === 'landing' || !currentUser ? (
+      ) : appMode === 'landing' ? (
         <PublicLandingPage
           onOpenLogin={() => modals.openModal('login')}
           onOpenPengajuan={() => modals.openModal('student_wizard')}
@@ -673,6 +690,22 @@ export default function App() {
           onGoToDashboard={() => setAppMode('admin')}
           activeYear={configSnapshot.activeYear}
         />
+      ) : !currentUser ? (
+        <Suspense
+          fallback={
+            <div className="min-h-screen flex flex-col items-center justify-center gap-3 bg-slate-50 text-slate-600">
+              <RefreshCw className="w-6 h-6 animate-spin text-blue-600" />
+              <span className="text-xs font-semibold">Memuat Login Pengelola Hubin...</span>
+            </div>
+          }
+        >
+          <LoginModal
+            isOpen={true}
+            standalone={true}
+            onClose={() => {}}
+            onLoginSuccess={handleLoginSuccess}
+          />
+        </Suspense>
       ) : (
         <>
           <Navbar

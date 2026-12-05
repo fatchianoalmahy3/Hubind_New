@@ -25,6 +25,7 @@ import {
 import { GoogleSheetClient } from '../core/GoogleSheetClient';
 import { PublicPortalClient } from '../core/PublicPortalClient';
 import { JurusanService } from '../services/JurusanService';
+import { AppleConfirmModal } from './AppleConfirmModal';
 import { CrudLoadingOverlay, TopProgressBar } from './CrudProgressFeedback';
 
 interface MonitoringStageControlModalProps {
@@ -72,6 +73,7 @@ export const MonitoringStageControlModal: React.FC<MonitoringStageControlModalPr
   const [lockedReason, setLockedReason] = useState<string>('');
   const [saving, setSaving] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string>('');
+  const [pendingSavePayload, setPendingSavePayload] = useState<MonitoringStageControl | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -101,6 +103,7 @@ export const MonitoringStageControlModal: React.FC<MonitoringStageControlModalPr
     setExpandedJurusanCode(null);
     setLockedReason(current.lockedReason || '');
     setErrorMsg('');
+    setPendingSavePayload(null);
 
     JurusanService.getInstance()
       .getAll()
@@ -250,29 +253,41 @@ export const MonitoringStageControlModal: React.FC<MonitoringStageControlModalPr
     });
   };
 
-  const handleSave = async (e: React.FormEvent) => {
+  const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
+    setErrorMsg('');
+    const payload: MonitoringStageControl = {
+      requireSequential,
+      requireIssuedLetter,
+      requireStudentSignature,
+      unlockedStages: [...unlockedStages].sort((a, b) => a - b),
+      lockedReason: lockedReason.trim().slice(0, 150),
+      gradeStage,
+      perJurusan,
+    };
+    setPendingSavePayload(payload);
+  };
+
+  const executeSave = async () => {
+    if (!pendingSavePayload || saving) return;
     setErrorMsg('');
     setSaving(true);
     try {
-      const payload: MonitoringStageControl = {
-        requireSequential,
-        requireIssuedLetter,
-        requireStudentSignature,
-        unlockedStages: [...unlockedStages].sort((a, b) => a - b),
-        lockedReason: lockedReason.trim().slice(0, 150),
-        gradeStage,
-        perJurusan,
-      };
-      const ok = await GoogleSheetClient.getInstance().updateMonitoringStageControl(payload);
+      const ok = await GoogleSheetClient.getInstance().updateMonitoringStageControl(
+        pendingSavePayload
+      );
       if (ok) {
         PublicPortalClient.invalidateCaches();
+        setPendingSavePayload(null);
         onClose();
       } else {
         setErrorMsg('Gagal menyimpan kebijakan tahap monitoring. Pastikan sesi SuperAdmin aktif.');
+        setPendingSavePayload(null);
       }
     } catch (err: any) {
       setErrorMsg(err?.message || 'Gagal menyimpan pengaturan tahap monitoring.');
+      setPendingSavePayload(null);
     } finally {
       setSaving(false);
     }
@@ -828,6 +843,20 @@ export const MonitoringStageControlModal: React.FC<MonitoringStageControlModalPr
           subtitle="Kebijakan baru dan aturan per jurusan akan langsung diterapkan pada Portal Monitoring Guru & Rekap."
         />
       </div>
+
+      <AppleConfirmModal
+        isOpen={Boolean(pendingSavePayload)}
+        onClose={() => !saving && setPendingSavePayload(null)}
+        onConfirm={() => void executeSave()}
+        title="Simpan Kebijakan Tahapan Monitoring?"
+        description={`Kebijakan ${unlockedStages.length}/8 tahap terbuka, input nilai pada Tahap ${gradeStage}${
+          customCount > 0 ? `, serta ${customCount} aturan khusus jurusan` : ''
+        } akan diterapkan di Cloud Server.`}
+        sheetName="Konfigurasi_Workspace"
+        confirmText="Ya, Simpan Kebijakan"
+        variant="primary"
+        loading={saving}
+      />
     </div>
   );
 };

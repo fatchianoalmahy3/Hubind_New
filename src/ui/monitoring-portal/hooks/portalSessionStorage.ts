@@ -4,21 +4,21 @@ import type { StudentStageDraft, WithdrawalSharedDraft, WorkshopStageDraft } fro
 export const PETUGAS_CACHE_KEY = 'hubin_petugas_cache';
 export const PETUGAS_DUDI_CACHE_KEY = 'hubin_petugas_dudi_cache';
 export const NOTICE_ACK_KEY = 'hubin_petugas_notice_ack';
+export const PORTAL_PROGRESS_TAB_KEY = 'hubin_petugas_progress_tab';
 export const DRAFT_SESSION_PREFIX = 'hubin_portal_drafts_v2_';
 export const LEGACY_LOCAL_KEYS = [
-  'hubin_petugas_cache',
-  'hubin_petugas_dudi_cache',
   'hubin_monitoring_drafts_v1',
   'hubin_monitoring_workshop_drafts_v1',
   'hubin_monitoring_delivery_drafts_v1',
 ];
-export const PORTAL_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+export const PORTAL_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 
 export interface StoredPetugasDudiCache {
   petugasId: string;
   petugasNama: string;
   dudi: any;
   selectedStudentIndex: number;
+  activeStageNum?: number;
   timestamp: number;
 }
 
@@ -43,15 +43,19 @@ export function buildDraftSessionKey(petugasId: string, dudi: any): string {
 
 export function clearAllPortalDraftSessionKeys(): void {
   if (typeof window === 'undefined') return;
-  try {
+  const clearFromStorage = (storage: Storage) => {
     const keysToRemove: string[] = [];
-    for (let i = 0; i < sessionStorage.length; i++) {
-      const k = sessionStorage.key(i);
+    for (let i = 0; i < storage.length; i++) {
+      const k = storage.key(i);
       if (k && k.startsWith(DRAFT_SESSION_PREFIX)) {
         keysToRemove.push(k);
       }
     }
-    keysToRemove.forEach((k) => sessionStorage.removeItem(k));
+    keysToRemove.forEach((k) => storage.removeItem(k));
+  };
+  try {
+    clearFromStorage(window.sessionStorage);
+    clearFromStorage(window.localStorage);
   } catch {
     // ignore storage errors
   }
@@ -85,8 +89,9 @@ export function purgeLegacyMonitoringLocalStorage(): void {
 }
 
 export function readPortalSessionJson<T>(key: string): T | null {
+  if (typeof window === 'undefined') return null;
   try {
-    const raw = sessionStorage.getItem(key);
+    const raw = window.sessionStorage.getItem(key) || window.localStorage.getItem(key);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (
@@ -95,8 +100,16 @@ export function readPortalSessionJson<T>(key: string): T | null {
       typeof parsed.timestamp === 'number' &&
       Date.now() - parsed.timestamp > PORTAL_SESSION_TTL_MS
     ) {
-      sessionStorage.removeItem(key);
+      window.sessionStorage.removeItem(key);
+      window.localStorage.removeItem(key);
       return null;
+    }
+    try {
+      if (!window.sessionStorage.getItem(key)) {
+        window.sessionStorage.setItem(key, raw);
+      }
+    } catch {
+      // ignore sessionStorage sync error
     }
     return parsed as T;
   } catch {
@@ -105,16 +118,21 @@ export function readPortalSessionJson<T>(key: string): T | null {
 }
 
 export function writePortalSessionJson(key: string, value: unknown): void {
+  if (typeof window === 'undefined') return;
   try {
-    sessionStorage.setItem(key, JSON.stringify(value));
+    const serialized = JSON.stringify(value);
+    window.sessionStorage.setItem(key, serialized);
+    window.localStorage.setItem(key, serialized);
   } catch {
     // ignore storage quota errors
   }
 }
 
 export function removePortalSessionKey(key: string): void {
+  if (typeof window === 'undefined') return;
   try {
-    sessionStorage.removeItem(key);
+    window.sessionStorage.removeItem(key);
+    window.localStorage.removeItem(key);
   } catch {
     // ignore
   }

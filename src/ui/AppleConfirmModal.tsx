@@ -13,6 +13,7 @@ interface AppleConfirmModalProps {
   cancelText?: string;
   variant?: 'danger' | 'primary' | 'success';
   loading?: boolean;
+  zIndexClass?: string;
 }
 
 export const AppleConfirmModal: React.FC<AppleConfirmModalProps> = ({
@@ -26,14 +27,16 @@ export const AppleConfirmModal: React.FC<AppleConfirmModalProps> = ({
   cancelText = 'Batal',
   variant = 'primary',
   loading = false,
+  zIndexClass = 'z-[80]',
 }) => {
   if (!isOpen) return null;
 
   const isDanger = variant === 'danger';
+  const isSuccess = variant === 'success';
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/50 backdrop-blur-[2px]"
+      className={`fixed inset-0 ${zIndexClass} flex items-center justify-center p-4 bg-slate-950/50 backdrop-blur-[2px]`}
       onClick={!loading ? onClose : undefined}
     >
       <div
@@ -51,6 +54,8 @@ export const AppleConfirmModal: React.FC<AppleConfirmModalProps> = ({
             className={`w-12 h-12 rounded-xl mx-auto flex items-center justify-center mb-4 border ${
               isDanger
                 ? 'bg-rose-50 text-rose-600 border-rose-200'
+                : isSuccess
+                ? 'bg-emerald-50 text-emerald-600 border-emerald-200'
                 : 'bg-blue-50 text-blue-600 border-blue-200'
             }`}
           >
@@ -90,6 +95,8 @@ export const AppleConfirmModal: React.FC<AppleConfirmModalProps> = ({
               className={`h-10 w-full px-4 rounded-lg text-white text-xs font-semibold transition-colors inline-flex items-center justify-center gap-1.5 disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer ${
                 isDanger
                   ? 'bg-rose-600 hover:bg-rose-700'
+                  : isSuccess
+                  ? 'bg-emerald-600 hover:bg-emerald-700'
                   : 'bg-blue-600 hover:bg-blue-700'
               }`}
             >
@@ -101,7 +108,7 @@ export const AppleConfirmModal: React.FC<AppleConfirmModalProps> = ({
 
         <CrudLoadingOverlay
           visible={loading}
-          tone={isDanger ? 'rose' : 'blue'}
+          tone={isDanger ? 'rose' : isSuccess ? 'emerald' : 'blue'}
           title={
             isDanger
               ? 'Menghapus Data di Cloud Server...'

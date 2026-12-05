@@ -76,7 +76,7 @@ const DigitalCertificateSheet: React.FC<{
         />
       </div>
 
-      <div className="relative z-10 flex flex-wrap justify-between items-center gap-2 text-[11pt] font-serif font-bold text-amber-900 border-b border-amber-200 pb-2">
+      <div className="relative z-10 flex flex-wrap justify-between items-center gap-2 text-[12pt] font-serif font-bold text-amber-900 border-b border-amber-200 pb-2">
         <span>SERTIFIKAT DIGITAL PRAKERIN · SMK PGRI 2 PONOROGO</span>
         <span className="bg-amber-100 text-amber-900 px-3 py-1 rounded border border-amber-300 tabular-nums">
           NO. SERI: {data.noSeriBlangko || '(Dalam Proses)'}
@@ -87,12 +87,12 @@ const DigitalCertificateSheet: React.FC<{
         <div className="text-[20pt] font-serif font-bold text-black tracking-wider">
           SERTIFIKAT PRAKERIN
         </div>
-        <div className="text-[11.5pt] font-serif text-black mt-1">
+        <div className="text-[12pt] font-serif text-black mt-1">
           Nomor: 421.5 / {nisVisual} / SERT.PKL / {certYear}
         </div>
       </div>
 
-      <div className="relative z-10 text-center text-[11.5pt] font-serif text-black">
+      <div className="relative z-10 text-center text-[12pt] font-serif text-black">
         Diberikan kepada:
       </div>
 
@@ -100,13 +100,13 @@ const DigitalCertificateSheet: React.FC<{
         <div className="text-[18pt] font-bold font-serif underline text-blue-900 uppercase">
           {data.namaSiswa}
         </div>
-        <div className="text-[10.5pt] text-black tabular-nums">
+        <div className="text-[12pt] text-black tabular-nums">
           NIS: {nisVisual} · NISN: {data.nisn && data.nisn !== '-' ? data.nisn : '-'} · Kelas:{' '}
           {data.kelas} · {data.jurusan}
         </div>
       </div>
 
-      <div className="relative z-10 text-center text-[11.5pt] font-serif text-black leading-relaxed max-w-xl mx-auto">
+      <div className="relative z-10 text-center text-[12pt] font-serif text-black leading-relaxed max-w-xl mx-auto">
         Telah menyelesaikan Praktik Kerja Industri (Prakerin) di <b>{data.namaDudi}</b>{' '}
         {tglMulai !== '-' || tglSelesai !== '-' ? (
           <span>
@@ -114,11 +114,11 @@ const DigitalCertificateSheet: React.FC<{
           </span>
         ) : null}
         dengan Rata-rata Nilai DUDI:{' '}
-        <b className="text-emerald-700 text-[13pt] tabular-nums">
+        <b className="text-emerald-700 text-[12pt] tabular-nums">
           {data.rataRata > 0 ? data.rataRata : '-'}
         </b>{' '}
         (Predikat: <b>{data.predikat || '-'}</b>).
-        <div className="mt-3 pt-2.5 border-t border-amber-200/80 text-[10.5pt] text-black grid grid-cols-2 sm:grid-cols-4 gap-2 font-serif tabular-nums">
+        <div className="mt-3 pt-2.5 border-t border-amber-200/80 text-[12pt] text-black grid grid-cols-2 sm:grid-cols-4 gap-2 font-serif tabular-nums">
           <span>
             K3LH: <b>{data.nilaiK3lh > 0 ? data.nilaiK3lh : '-'}</b>
           </span>
@@ -134,7 +134,7 @@ const DigitalCertificateSheet: React.FC<{
         </div>
       </div>
 
-      <div className="relative z-10 grid grid-cols-3 items-stretch gap-4 pt-8 font-serif text-[11pt] print-avoid-break">
+      <div className="relative z-10 grid grid-cols-3 items-stretch gap-4 pt-8 font-serif text-[12pt] print-avoid-break">
         <div className="flex flex-col items-center text-center">
           <div className="invisible">Ponorogo, {tglTerbit}</div>
           <div>Pembimbing / Pimpinan DUDI,</div>
@@ -143,7 +143,7 @@ const DigitalCertificateSheet: React.FC<{
           </div>
           <div className="mt-auto">
             <div className="font-bold underline">{dudiSigner}</div>
-            <div className="text-[10pt] text-black">{data.namaDudi}</div>
+            <div className="text-[12pt] text-black">{data.namaDudi}</div>
           </div>
         </div>
 
@@ -168,7 +168,7 @@ const DigitalCertificateSheet: React.FC<{
             <div className="font-bold underline">
               {data.kepalaSekolah || '................................................'}
             </div>
-            <div className="text-[10pt] text-black">SMK PGRI 2 Ponorogo</div>
+            <div className="text-[12pt] text-black">SMK PGRI 2 Ponorogo</div>
           </div>
         </div>
       </div>

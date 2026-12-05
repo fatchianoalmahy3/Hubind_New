@@ -9,8 +9,6 @@ import {
   formatPhoneDisplay,
   getWhatsAppHref,
 } from '../../core/utils/autoIdHelpers';
-import { normalizeMetodeTtdDudiValue } from '../../core/portal/portalRaportVerification';
-import { buildOfficialQrSignaturePayload } from '../../core/utils/raportCriteriaHelpers';
 import { QrCodeSvg } from '../QrCodeSvg';
 import {
   buildOfficialDocumentId,
@@ -259,7 +257,7 @@ export const DocumentBodyRenderer: React.FC<{
       <div className="flex-1 flex flex-col justify-between text-[12pt] font-serif text-black leading-[1.35]">
         <div className="space-y-3">
         <div className="text-center space-y-0.5">
-          <div className="font-bold uppercase underline text-[13pt] tracking-wide">
+          <div className="font-bold uppercase underline text-[12pt] tracking-wide">
             NASKAH PERJANJIAN KERJASAMA (MEMORANDUM OF UNDERSTANDING)
           </div>
           <div className="text-[12pt] font-serif text-black">Nomor: {nomorSurat}</div>
@@ -316,23 +314,10 @@ export const DocumentBodyRenderer: React.FC<{
           <div className="flex flex-col items-center text-center">
             <div>PIHAK KEDUA,</div>
             <div className="font-bold">{dudi.namaDudi}</div>
-            <div className="h-[88px] shrink-0 flex items-center justify-center py-1">
-              {normalizeMetodeTtdDudiValue(dudi.metodeTtdDudi) === 'QR Code Digital' ? (
-                <QrCodeSvg
-                  value={buildOfficialQrSignaturePayload({
-                    docTitle: 'MOU KERJASAMA PKL',
-                    nomorSurat,
-                    signerName: dudi.namaPic || dudi.namaPemimpin || 'Pimpinan DUDI',
-                    signerTitle: 'Pimpinan / Pembimbing Industri',
-                    dudiName: dudi.namaDudi,
-                  })}
-                  size={60}
-                />
-              ) : null}
-            </div>
+            <div className="h-[88px] shrink-0" />
             <div className="mt-auto">
               <div className="font-bold underline">{dudi.namaPic || '..........................................'}</div>
-              <div className="text-[10.5pt] text-black">Pimpinan / Pembimbing Industri</div>
+              <div className="text-[12pt] text-black">Pimpinan / Pembimbing Industri</div>
             </div>
           </div>
           <div className="flex flex-col items-center text-center">
@@ -341,7 +326,7 @@ export const DocumentBodyRenderer: React.FC<{
             <div className="h-[88px] shrink-0" />
             <div className="mt-auto">
               <div className="font-bold underline">{kepalaSekolah || '.........................................'}</div>
-              <div className="text-[10.5pt] text-black">NIP. ..................................</div>
+              <div className="text-[12pt] text-black">NIP. ..................................</div>
             </div>
           </div>
         </div>
@@ -386,7 +371,7 @@ export const DocumentBodyRenderer: React.FC<{
       <div className="flex-1 flex flex-col justify-between text-[12pt] font-serif text-black leading-[1.35]">
         <div className="space-y-3">
         <div className="text-center space-y-0.5">
-          <div className="font-bold uppercase underline text-[13pt] tracking-wide">
+          <div className="font-bold uppercase underline text-[12pt] tracking-wide">
             LEMBAR PERMOHONAN REKOMENDASI PRAKERIN
           </div>
           <div className="text-[12pt] font-serif text-black">
@@ -423,7 +408,7 @@ export const DocumentBodyRenderer: React.FC<{
             {mapsUrl && (
               <tr className="border-b border-slate-300">
                 <td className="py-1 font-bold">Tautan Google Maps</td>
-                <td className="py-1 font-serif text-[10.5pt] break-all text-blue-800">: {mapsUrl}</td>
+                <td className="py-1 font-serif text-[12pt] break-all text-blue-800">: {mapsUrl}</td>
               </tr>
             )}
           </tbody>
@@ -437,7 +422,7 @@ export const DocumentBodyRenderer: React.FC<{
             <span>[{req.statusKakomli === 'Disetujui' ? ' ✓ ' : '   '}] DISETUJUI</span>
             <span>[{req.statusKakomli === 'Ditolak' ? ' ✓ ' : '   '}] DITOLAK</span>
           </div>
-          <div className="text-[11pt] text-black">
+          <div className="text-[12pt] text-black">
             Catatan: {req.catatanKakomli || '..................................................................'}
           </div>
         </div>
@@ -446,25 +431,10 @@ export const DocumentBodyRenderer: React.FC<{
           <div className="flex flex-col items-center text-center">
             <div>Mengetahui Tempat PKL,</div>
             <div className="font-bold">Pimpinan / Pembimbing DUDI</div>
-            <div className="h-[88px] shrink-0 flex items-center justify-center py-1">
-              {normalizeMetodeTtdDudiValue(matchedDudi?.metodeTtdDudi ?? (req as any).metodeTtdDudi) ===
-              'QR Code Digital' ? (
-                <QrCodeSvg
-                  value={buildOfficialQrSignaturePayload({
-                    nis: resolvedNis,
-                    docTitle: 'REKOMENDASI PENGAJUAN PKL',
-                    nomorSurat: req.noPengajuan || nomorSurat,
-                    signerName: picDudiName,
-                    signerTitle: 'Pimpinan / Pembimbing DUDI',
-                    dudiName: req.dudiTujuan,
-                  })}
-                  size={60}
-                />
-              ) : null}
-            </div>
+            <div className="h-[88px] shrink-0" />
             <div className="mt-auto">
               <div className="font-bold underline">{picDudiName}</div>
-              <div className="text-[10.5pt] text-black">{req.dudiTujuan}</div>
+              <div className="text-[12pt] text-black">{req.dudiTujuan}</div>
             </div>
           </div>
 
@@ -483,7 +453,7 @@ export const DocumentBodyRenderer: React.FC<{
             <div className="h-[88px] shrink-0" />
             <div className="mt-auto">
               <div className="font-bold underline">................................................</div>
-              <div className="text-[10.5pt] text-black">NIP. ..................................</div>
+              <div className="text-[12pt] text-black">NIP. ..................................</div>
             </div>
           </div>
         </div>
@@ -616,25 +586,10 @@ export const DocumentBodyRenderer: React.FC<{
           <div className="flex flex-col items-center text-center">
             <div>Diterima Oleh,</div>
             <div className="font-bold">Pimpinan / Pembimbing DUDI</div>
-            <div className="h-[88px] shrink-0 flex items-center justify-center py-1">
-              {normalizeMetodeTtdDudiValue(dudiDetail?.metodeTtdDudi) === 'QR Code Digital' ? (
-                <QrCodeSvg
-                  value={buildOfficialQrSignaturePayload({
-                    nis: penempatan.nis,
-                    idPenempatan: penempatan.idPenempatan,
-                    docTitle: 'PENGANTARAN PKL',
-                    nomorSurat,
-                    signerName: resolvedDudiSignName,
-                    signerTitle: 'Pimpinan / Pembimbing DUDI',
-                    dudiName: penempatan.namaDudi,
-                  })}
-                  size={60}
-                />
-              ) : null}
-            </div>
+            <div className="h-[88px] shrink-0" />
             <div className="mt-auto">
               <div className="font-bold underline">{resolvedDudiSignName}</div>
-              <div className="text-[10.5pt] text-black">{penempatan.namaDudi}</div>
+              <div className="text-[12pt] text-black">{penempatan.namaDudi}</div>
             </div>
           </div>
 
@@ -653,7 +608,7 @@ export const DocumentBodyRenderer: React.FC<{
             <div className="h-[88px] shrink-0" />
             <div className="mt-auto">
               <div className="font-bold underline">{penempatan.guruPendamping || '..........................................'}</div>
-              <div className="text-[10.5pt] text-black">SMK PGRI 2 Ponorogo</div>
+              <div className="text-[12pt] text-black">SMK PGRI 2 Ponorogo</div>
             </div>
           </div>
         </div>
@@ -722,25 +677,10 @@ export const DocumentBodyRenderer: React.FC<{
         <div className="flex flex-col items-center text-center">
           <div>Diserahkan Kembali Oleh,</div>
           <div className="font-bold">Pimpinan / Pembimbing DUDI</div>
-          <div className="h-[88px] shrink-0 flex items-center justify-center py-1">
-            {normalizeMetodeTtdDudiValue(dudiDetail?.metodeTtdDudi) === 'QR Code Digital' ? (
-              <QrCodeSvg
-                value={buildOfficialQrSignaturePayload({
-                  nis: penempatan.nis,
-                  idPenempatan: penempatan.idPenempatan,
-                  docTitle: 'PENARIKAN PKL',
-                  nomorSurat,
-                  signerName: resolvedDudiSignName,
-                  signerTitle: 'Pimpinan / Pembimbing DUDI',
-                  dudiName: penempatan.namaDudi,
-                })}
-                size={60}
-              />
-            ) : null}
-          </div>
+          <div className="h-[88px] shrink-0" />
           <div className="mt-auto">
             <div className="font-bold underline">{resolvedDudiSignName}</div>
-            <div className="text-[10.5pt] text-black">{penempatan.namaDudi}</div>
+            <div className="text-[12pt] text-black">{penempatan.namaDudi}</div>
           </div>
         </div>
 
@@ -759,7 +699,7 @@ export const DocumentBodyRenderer: React.FC<{
           <div className="h-[88px] shrink-0" />
           <div className="mt-auto">
             <div className="font-bold underline">{kepalaSekolah || '.........................................'}</div>
-            <div className="text-[10.5pt] text-black">SMK PGRI 2 Ponorogo</div>
+            <div className="text-[12pt] text-black">SMK PGRI 2 Ponorogo</div>
           </div>
         </div>
       </div>

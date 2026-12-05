@@ -877,6 +877,7 @@ export const DudiMonitoringRecapPage: React.FC<DudiMonitoringRecapPageProps> = (
         onClose={() => setInspectTarget(null)}
         onUpdateSingleVerification={handleUpdateSingleVerification}
         onConfirmSuperAdminBypassSingle={confirmSuperAdminBypassSingle}
+        onOpenConfirmModal={setConfirmModal}
       />
 
       {/* Consolidated Filter Modal */}

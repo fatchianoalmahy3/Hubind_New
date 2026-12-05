@@ -1,19 +1,24 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   Copy,
   ExternalLink,
   FileDown,
   Loader2,
   MessageCircle,
+  Printer,
   X,
 } from 'lucide-react';
 import { PublicPortalClient } from '../../core/PublicPortalClient';
 import { ToastManager } from '../../core/ToastManager';
+import { GoogleSheetClient } from '../../core/GoogleSheetClient';
 import { getTodayIsoDate, normalizeWhatsAppNumber } from '../../core/utils/autoIdHelpers';
 import { formatIndonesianDate, formatPerizinanDateRange } from '../../core/utils/dateHelpers';
 import { formatNisVisual } from '../../core/utils/nisHelpers';
 import { PengajuanService } from '../../services/PengajuanService';
 import { CrudLoadingOverlay, TopProgressBar } from '../CrudProgressFeedback';
+import { PrintPortal } from '../PrintPortal';
+import { QuickDocPreviewContent } from '../document-hub/QuickDocPreviewContent';
 
 export interface PerizinanWaModalState {
   isOpen: boolean;
@@ -27,6 +32,7 @@ export interface PerizinanWaModalState {
   phoneInput: string;
   alamat: string;
   pdfUrl: string;
+  pdfError?: string;
   generatingPdf: boolean;
   message: string;
 }
@@ -70,9 +76,12 @@ export function composePerizinanWaMessage(params: {
 
   const isPerizinanLeave =
     !row?.noPengajuan && Boolean(row?.noPerizinan || row?.statusIzinOrtu);
+  const rawAlasanIzin = String(
+    row?.catatanPerizinan || row?.Catatan_Perizinan || row?.alasanIzin || row?.Alasan_Izin || ''
+  ).trim();
   const alasanIzin =
-    row?.alasanIzin && row.alasanIzin !== '-'
-      ? `• Keterangan / Alasan: ${row.alasanIzin}`
+    rawAlasanIzin && rawAlasanIzin !== '-'
+      ? `• Keterangan / Alasan: ${rawAlasanIzin}`
       : '';
 
   const fullDetails = [...baseDetails];
@@ -138,7 +147,44 @@ export const PerizinanWaModal: React.FC<PerizinanWaModalProps> = ({
   setState,
   onRefresh,
 }) => {
+  const [printingLocalPdf, setPrintingLocalPdf] = useState(false);
+
+  useEffect(() => {
+    if (!printingLocalPdf) return;
+    let cancelled = false;
+    const handleAfterPrint = () => {
+      if (!cancelled) setPrintingLocalPdf(false);
+    };
+    window.addEventListener('afterprint', handleAfterPrint);
+    const timer = window.setTimeout(() => {
+      if (!cancelled) window.print();
+    }, 180);
+    const fallbackReset = window.setTimeout(() => {
+      if (!cancelled) setPrintingLocalPdf(false);
+    }, 60_000);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('afterprint', handleAfterPrint);
+      window.clearTimeout(timer);
+      window.clearTimeout(fallbackReset);
+    };
+  }, [printingLocalPdf]);
+
   if (!state.isOpen || !state.row) return null;
+
+  const isLeaveRow =
+    !state.row?.noPengajuan && Boolean(state.row?.noPerizinan || state.row?.statusIzinOrtu);
+  const localDocDate = formatIndonesianDate(state.row?.tanggalKirimSurat || getTodayIsoDate());
+  const localNomorSurat =
+    String(state.row?.noSuratPermohonan || '').trim() ||
+    `421.5 / ___ / Hubin / SMK.PGRI2 / ${new Date().getFullYear()}`;
+  const kepalaSekolahFallback = (() => {
+    try {
+      return localStorage.getItem('hubin_kepala_sekolah') || 'Kepala SMK PGRI 2 Ponorogo';
+    } catch {
+      return 'Kepala SMK PGRI 2 Ponorogo';
+    }
+  })();
 
   return (
     <div
@@ -246,76 +292,117 @@ export const PerizinanWaModal: React.FC<PerizinanWaModalProps> = ({
           </div>
 
           <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50 space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="min-w-0 flex-1">
                 <div className="font-bold text-slate-800">
-                  File Surat Permohonan PDF (Google Drive)
+                  File {isLeaveRow ? 'Surat Izin' : 'Surat Permohonan'} PDF (Google Drive &amp; Lokal)
                 </div>
                 <p className="text-[11px] text-slate-500 mt-0.5">
                   {state.pdfUrl
                     ? 'Tautan PDF Google Drive sudah tersemat otomatis ke dalam pesan WhatsApp.'
-                    : 'Generate PDF ke Google Drive agar penerima dapat mengunduh surat permohonan resmi.'}
+                    : 'Generate PDF ke Google Drive untuk tautan WA, atau gunakan Cetak / PDF Lokal secara instan.'}
                 </p>
               </div>
-              <button
-                type="button"
-                disabled={state.generatingPdf}
-                onClick={async () => {
-                  if (!state.row) return;
-                  setState((p) => ({ ...p, generatingPdf: true }));
-                  try {
-                    const isPengajuan = Boolean(state.row.noPengajuan || !state.row.noPerizinan);
-                    const res = await PublicPortalClient.generatePerizinanPdf({
-                      sourceSheet: isPengajuan ? 'Data_Pengajuan_PKL' : 'Data_Perizinan_PKL',
-                      pengajuanId: isPengajuan ? state.row.id || state.row.noPengajuan : undefined,
-                      perizinanId: !isPengajuan ? state.row.id || state.row.noPerizinan : undefined,
-                      noPengajuan: state.row.noPengajuan,
-                      noPerizinan: state.row.noPerizinan,
-                      noSuratPermohonan: state.row.noSuratPermohonan,
-                      namaSiswa: state.row.namaSiswa,
-                      nis: state.row.nis,
-                      kelas: state.row.kelas,
-                      jurusan: state.row.jurusan,
-                      dudiTujuan: state.dudiName,
-                      alamatDudi: state.alamat,
-                      tanggalSurat: formatIndonesianDate(
-                        state.row.tanggalKirimSurat || getTodayIsoDate()
-                      ),
-                    });
-                    const nextUrl = res.pdfUrl;
-                    setState((prev) => ({
-                      ...prev,
-                      generatingPdf: false,
-                      pdfUrl: nextUrl,
-                      message: composePerizinanWaMessage({
-                        row: prev.row,
-                        recipientType: prev.recipientType,
-                        dudiName: prev.dudiName,
-                        kakomliName: prev.kakomliName,
-                        alamat: prev.alamat,
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  disabled={state.generatingPdf}
+                  onClick={() => setPrintingLocalPdf(true)}
+                  className="h-9 px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                >
+                  <Printer className="w-3.5 h-3.5 text-slate-600" />
+                  <span>Cetak / PDF Lokal</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={state.generatingPdf}
+                  onClick={async () => {
+                    if (!state.row) return;
+                    setState((p) => ({ ...p, generatingPdf: true, pdfError: '' }));
+                    try {
+                      const isPengajuan = Boolean(state.row.noPengajuan || !state.row.noPerizinan);
+                      const res = await PublicPortalClient.generatePerizinanPdf({
+                        sourceSheet: isPengajuan ? 'Data_Pengajuan_PKL' : 'Data_Perizinan_PKL',
+                        pengajuanId: isPengajuan ? state.row.id || state.row.noPengajuan : undefined,
+                        perizinanId: !isPengajuan ? state.row.id || state.row.noPerizinan : undefined,
+                        noPengajuan: state.row.noPengajuan,
+                        noPerizinan: state.row.noPerizinan,
+                        noSuratPermohonan: state.row.noSuratPermohonan,
+                        namaSiswa: state.row.namaSiswa,
+                        nis: state.row.nis,
+                        kelas: state.row.kelas,
+                        jurusan: state.row.jurusan,
+                        dudiTujuan: state.dudiName,
+                        alamatDudi: state.alamat,
+                        tanggalSurat: localDocDate,
+                        kepalaSekolah: kepalaSekolahFallback,
+                        statusIzinOrtu: state.row.statusIzinOrtu,
+                        rentangTanggal: state.row.rentangTanggal,
+                        tanggalMulaiIzin: state.row.tanggalMulaiIzin,
+                        tanggalSelesaiIzin: state.row.tanggalSelesaiIzin,
+                        namaOrtuWali: state.row.namaOrtuWali,
+                        catatanPerizinan:
+                          state.row.catatanPerizinan || state.row.Catatan_Perizinan || '',
+                        alasanIzin: String(
+                          state.row.catatanPerizinan ||
+                            state.row.Catatan_Perizinan ||
+                            state.row.alasanIzin ||
+                            state.row.Alasan_Izin ||
+                            ''
+                        ).trim(),
+                      });
+                      const nextUrl = res.pdfUrl;
+                      setState((prev) => ({
+                        ...prev,
+                        generatingPdf: false,
+                        pdfError: '',
                         pdfUrl: nextUrl,
-                      }),
-                    }));
-                    await onRefresh();
-                  } catch {
-                    setState((prev) => ({ ...prev, generatingPdf: false }));
-                  }
-                }}
-                className="h-9 px-3.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
-              >
-                {state.generatingPdf ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    <span>Membuat PDF...</span>
-                  </>
-                ) : (
-                  <>
-                    <FileDown className="w-3.5 h-3.5" />
-                    <span>{state.pdfUrl ? 'Buat Ulang PDF' : 'Generate PDF ke GDrive'}</span>
-                  </>
-                )}
-              </button>
+                        message: composePerizinanWaMessage({
+                          row: prev.row,
+                          recipientType: prev.recipientType,
+                          dudiName: prev.dudiName,
+                          kakomliName: prev.kakomliName,
+                          alamat: prev.alamat,
+                          pdfUrl: nextUrl,
+                        }),
+                      }));
+                      await onRefresh();
+                    } catch (err: any) {
+                      setState((prev) => ({
+                        ...prev,
+                        generatingPdf: false,
+                        pdfError:
+                          err?.message ||
+                          'Gagal membuat PDF di Google Drive. Gunakan tombol "Cetak / PDF Lokal" di samping untuk langsung menyimpan PDF.',
+                      }));
+                    }
+                  }}
+                  className="h-9 px-3.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                >
+                  {state.generatingPdf ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Membuat PDF...</span>
+                    </>
+                  ) : (
+                    <>
+                      <FileDown className="w-3.5 h-3.5" />
+                      <span>{state.pdfUrl ? 'Buat Ulang PDF' : 'Generate PDF ke GDrive'}</span>
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
+
+            {state.pdfError && (
+              <div className="p-2.5 rounded-lg border border-amber-200 bg-amber-50 text-amber-900 text-[11px] flex items-start gap-2 leading-relaxed">
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <div className="min-w-0">
+                  <div className="font-bold text-amber-950">Otorisasi Google Drive Belum Aktif</div>
+                  <p className="mt-0.5">{state.pdfError}</p>
+                </div>
+              </div>
+            )}
 
             {state.pdfUrl && (
               <div className="p-2.5 rounded-lg border border-emerald-200 bg-white flex items-center justify-between gap-2">
@@ -476,6 +563,35 @@ export const PerizinanWaModal: React.FC<PerizinanWaModalProps> = ({
           subtitle="Mohon tunggu sejenak hingga tautan PDF siap dilampirkan ke WhatsApp."
         />
       </div>
+
+      {printingLocalPdf && (
+        <PrintPortal paperSize="A4">
+          <div className="print-sheet bg-white font-serif text-black flex flex-col min-h-[282mm]">
+            <QuickDocPreviewContent
+              docType={isLeaveRow ? 'perizinan' : 'permohonan_dudi'}
+              student={{ ...state.row, dudiTujuan: state.dudiName, alamatDudi: state.alamat }}
+              options={{
+                activeYear: GoogleSheetClient.getInstance().getActiveYear() || '2026/2027',
+                documentDate: localDocDate,
+                customNomorSurat: localNomorSurat,
+                includeKop: true,
+                includeQrCode: true,
+                isOverprintOnly: false,
+                dudiList: [
+                  {
+                    id: state.row?.idDudi || 'dudi-local',
+                    namaDudi: state.dudiName,
+                    alamat: state.alamat,
+                  } as any,
+                ],
+                pengajuanList: [],
+                siswaByNis: new Map(),
+                kepalaSekolah: kepalaSekolahFallback,
+              }}
+            />
+          </div>
+        </PrintPortal>
+      )}
     </div>
   );
 };

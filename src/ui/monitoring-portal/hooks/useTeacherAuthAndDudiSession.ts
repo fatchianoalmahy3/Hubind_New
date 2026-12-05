@@ -14,6 +14,7 @@ import {
   NOTICE_ACK_KEY,
   PETUGAS_CACHE_KEY,
   PETUGAS_DUDI_CACHE_KEY,
+  PORTAL_PROGRESS_TAB_KEY,
   purgeLegacyMonitoringLocalStorage,
   readPortalSessionJson,
   removePortalSessionKey,
@@ -29,6 +30,7 @@ export interface ApplyStudentsPayloadParams {
   dudi: any;
   effectivePetugasId: string;
   initialStudentIndex?: number;
+  initialActiveStageNum?: number;
   initHariRange: { start: string; end: string };
   initJamRange: { start: string; end: string };
   initPemimpin: string;
@@ -201,6 +203,7 @@ export function useTeacherAuthAndDudiSession(
     dudi: any,
     options?: {
       initialStudentIndex?: number;
+      initialActiveStageNum?: number;
       petugasIdOverride?: string;
       petugasNamaOverride?: string;
     }
@@ -221,6 +224,9 @@ export function useTeacherAuthAndDudiSession(
       petugasNama: effectivePetugasNama,
       dudi,
       selectedStudentIndex: options?.initialStudentIndex ?? 0,
+      ...(typeof options?.initialActiveStageNum === 'number'
+        ? { activeStageNum: options.initialActiveStageNum }
+        : {}),
       timestamp: Date.now(),
     });
 
@@ -282,6 +288,7 @@ export function useTeacherAuthAndDudiSession(
         dudi,
         effectivePetugasId,
         initialStudentIndex: options?.initialStudentIndex,
+        initialActiveStageNum: options?.initialActiveStageNum,
         initHariRange,
         initJamRange,
         initPemimpin,
@@ -381,7 +388,10 @@ export function useTeacherAuthAndDudiSession(
         setSelectedPetugasNama(parsed.nama);
         setSelectedPetugasNip(parsed.nip || '');
         setIsPinVerified(true);
-        if (sessionStorage.getItem(NOTICE_ACK_KEY) !== '1') {
+        const isNoticeAck =
+          window.sessionStorage.getItem(NOTICE_ACK_KEY) === '1' ||
+          window.localStorage.getItem(NOTICE_ACK_KEY) === '1';
+        if (!isNoticeAck) {
           setShowComplianceNotice(true);
         }
         void loadAssignedDudi(parsed.nama, parsed.petugasId);
@@ -390,6 +400,7 @@ export function useTeacherAuthAndDudiSession(
         if (cachedDudi?.dudi && cachedDudi.petugasId === parsed.petugasId) {
           void handleSelectDudi(cachedDudi.dudi, {
             initialStudentIndex: cachedDudi.selectedStudentIndex,
+            initialActiveStageNum: cachedDudi.activeStageNum,
             petugasIdOverride: parsed.petugasId,
             petugasNamaOverride: parsed.nama,
           });
@@ -432,8 +443,9 @@ export function useTeacherAuthAndDudiSession(
         };
         setIsPinVerified(true);
         setPinInput('');
-        sessionStorage.removeItem(NOTICE_ACK_KEY);
+        removePortalSessionKey(NOTICE_ACK_KEY);
         removePortalSessionKey(PETUGAS_DUDI_CACHE_KEY);
+        removePortalSessionKey(PORTAL_PROGRESS_TAB_KEY);
         writePortalSessionJson(PETUGAS_CACHE_KEY, {
           petugasId: verified.id,
           nama: verified.nama,
@@ -506,6 +518,11 @@ export function useTeacherAuthAndDudiSession(
     }
 
     setSavingPopupContact(true);
+    const toastId = ToastManager.getInstance().show(
+      'Menyimpan Kontak DUDI...',
+      'pending',
+      `${selectedDudi.nama} ke Cloud Server`
+    );
     try {
       const res = await PublicPortalClient.saveDudiContactVerification({
         dudi_id: selectedDudi.id || '',
@@ -555,8 +572,16 @@ export function useTeacherAuthAndDudiSession(
         callbacksRef.current.onPopupContactVerified();
       }
       if (onSuccess) onSuccess();
+      ToastManager.getInstance().update(
+        toastId,
+        'Kontak DUDI Tersimpan di Cloud Server',
+        'success',
+        `${selectedDudi.nama} · PIC ${updatedContact.pic}`
+      );
     } catch (err: any) {
-      setPopupError(err?.message || 'Gagal menyimpan data kontak DUDI ke Cloud Server.');
+      const errMsg = err?.message || 'Gagal menyimpan data kontak DUDI ke Cloud Server.';
+      setPopupError(errMsg);
+      ToastManager.getInstance().update(toastId, 'Gagal Menyimpan Kontak DUDI', 'error', errMsg);
     } finally {
       setSavingPopupContact(false);
     }
@@ -564,7 +589,8 @@ export function useTeacherAuthAndDudiSession(
 
   const handleAcknowledgeComplianceNotice = () => {
     try {
-      sessionStorage.setItem(NOTICE_ACK_KEY, '1');
+      window.sessionStorage.setItem(NOTICE_ACK_KEY, '1');
+      window.localStorage.setItem(NOTICE_ACK_KEY, '1');
     } catch {
       // ignore
     }
@@ -575,11 +601,15 @@ export function useTeacherAuthAndDudiSession(
     setSelectedStudentIndex(idx);
     callbacksRef.current.onSelectStudentIndexSideEffect();
     if (selectedDudi && selectedPetugasId) {
+      const existing = readPortalSessionJson<StoredPetugasDudiCache>(PETUGAS_DUDI_CACHE_KEY);
       writePortalSessionJson(PETUGAS_DUDI_CACHE_KEY, {
         petugasId: selectedPetugasId,
         petugasNama: selectedPetugasNama,
         dudi: selectedDudi,
         selectedStudentIndex: idx,
+        ...(typeof existing?.activeStageNum === 'number'
+          ? { activeStageNum: existing.activeStageNum }
+          : {}),
         timestamp: Date.now(),
       });
     }
@@ -601,12 +631,9 @@ export function useTeacherAuthAndDudiSession(
   const handlePetugasLogout = () => {
     removePortalSessionKey(PETUGAS_CACHE_KEY);
     removePortalSessionKey(PETUGAS_DUDI_CACHE_KEY);
+    removePortalSessionKey(PORTAL_PROGRESS_TAB_KEY);
+    removePortalSessionKey(NOTICE_ACK_KEY);
     clearAllPortalDraftSessionKeys();
-    try {
-      sessionStorage.removeItem(NOTICE_ACK_KEY);
-    } catch {
-      // ignore
-    }
     setIsPinVerified(false);
     setShowComplianceNotice(false);
     setSelectedPetugasId('');

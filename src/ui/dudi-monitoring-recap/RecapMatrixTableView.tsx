@@ -541,11 +541,24 @@ export const RecapMatrixTableView: React.FC<RecapMatrixTableViewProps> = ({
                               type="button"
                               disabled={isRowSaving || batchSaving}
                               onClick={() =>
-                                onUpdateSingleVerification(
-                                  student,
-                                  activeLog,
-                                  'Tervalidasi Kakomli'
-                                )
+                                onOpenConfirmModal({
+                                  isOpen: true,
+                                  title: 'Verifikasi Kakomli?',
+                                  description: `Status ${getStageValueByNumber(
+                                    activeLog.stageNum
+                                  )} untuk ${student.namaSiswa} (${student.kelas}) di ${
+                                    activeGroup.title
+                                  } akan diverifikasi menjadi Tervalidasi Kakomli.`,
+                                  confirmText: 'Ya, Verifikasi Kakomli',
+                                  variant: 'primary',
+                                  onConfirm: async () => {
+                                    await onUpdateSingleVerification(
+                                      student,
+                                      activeLog,
+                                      'Tervalidasi Kakomli'
+                                    );
+                                  },
+                                })
                               }
                               className="h-8 px-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
                             >
@@ -576,11 +589,24 @@ export const RecapMatrixTableView: React.FC<RecapMatrixTableViewProps> = ({
                               type="button"
                               disabled={isRowSaving || batchSaving}
                               onClick={() =>
-                                onUpdateSingleVerification(
-                                  student,
-                                  activeLog,
-                                  'Tervalidasi Hubin'
-                                )
+                                onOpenConfirmModal({
+                                  isOpen: true,
+                                  title: 'Validasi Hubin?',
+                                  description: `Status ${getStageValueByNumber(
+                                    activeLog.stageNum
+                                  )} untuk ${student.namaSiswa} (${student.kelas}) di ${
+                                    activeGroup.title
+                                  } akan divalidasi menjadi Tervalidasi Hubin.`,
+                                  confirmText: 'Ya, Validasi Hubin',
+                                  variant: 'success',
+                                  onConfirm: async () => {
+                                    await onUpdateSingleVerification(
+                                      student,
+                                      activeLog,
+                                      'Tervalidasi Hubin'
+                                    );
+                                  },
+                                })
                               }
                               className="h-8 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
                             >

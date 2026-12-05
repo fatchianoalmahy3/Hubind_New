@@ -26,6 +26,7 @@ import { PengajuanService } from '../../services/PengajuanService';
 import { RelationSyncService } from '../../services/RelationSyncService';
 import { SiswaPklService } from '../../services/SiswaPklService';
 import { SiswaService } from '../../services/SiswaService';
+import { AppleConfirmModal } from '../AppleConfirmModal';
 import { CrudLoadingOverlay, TopProgressBar } from '../CrudProgressFeedback';
 
 interface BulkPlottingModalProps {
@@ -82,6 +83,9 @@ export const BulkPlottingModal: React.FC<BulkPlottingModalProps> = ({
   const [kelasFilter, setKelasFilter] = useState('ALL');
   const [onlyUnplaced, setOnlyUnplaced] = useState(true);
   const [selectedStudentIds, setSelectedStudentIds] = useState<Set<string>>(new Set());
+  const [pendingAction, setPendingAction] = useState<'submit_plotting' | 'create_dudi' | null>(
+    null
+  );
 
   useEffect(() => {
     if (!isOpen) return;
@@ -107,6 +111,7 @@ export const BulkPlottingModal: React.FC<BulkPlottingModalProps> = ({
     setKelasFilter('ALL');
     setOnlyUnplaced(true);
     setSelectedStudentIds(new Set());
+    setPendingAction(null);
     setLoadingData(true);
 
     Promise.all([
@@ -356,7 +361,7 @@ export const BulkPlottingModal: React.FC<BulkPlottingModalProps> = ({
     }
   };
 
-  const handleCreateNewDudi = async () => {
+  const handleCreateNewDudi = () => {
     const cleanName = newDudiName.trim();
     const cleanAlamat = newDudiAlamat.trim();
     if (!cleanName || !cleanAlamat) {
@@ -367,6 +372,13 @@ export const BulkPlottingModal: React.FC<BulkPlottingModalProps> = ({
       );
       return;
     }
+    setPendingAction('create_dudi');
+  };
+
+  const executeCreateNewDudi = async () => {
+    const cleanName = newDudiName.trim();
+    const cleanAlamat = newDudiAlamat.trim();
+    if (!cleanName || !cleanAlamat) return;
 
     setCreatingDudi(true);
     try {
@@ -416,6 +428,7 @@ export const BulkPlottingModal: React.FC<BulkPlottingModalProps> = ({
       );
     } finally {
       setCreatingDudi(false);
+      setPendingAction(null);
     }
   };
 
@@ -445,7 +458,7 @@ export const BulkPlottingModal: React.FC<BulkPlottingModalProps> = ({
     });
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedDudi) {
       ToastManager.getInstance().show(
@@ -484,6 +497,17 @@ export const BulkPlottingModal: React.FC<BulkPlottingModalProps> = ({
       );
       return;
     }
+
+    setPendingAction('submit_plotting');
+  };
+
+  const executeBulkPlotting = async () => {
+    if (!selectedDudi || !tanggalBerangkat || selectedStudents.length === 0) return;
+
+    const cleanGuruInput = guruPendamping.trim();
+    const matchedGuru = cleanGuruInput
+      ? guruList.find((g) => normalizeRelationText(g.nama) === normalizeRelationText(cleanGuruInput))
+      : undefined;
 
     setSubmitting(true);
     setProgressText(`Menyiapkan penjadwalan ${selectedStudents.length} siswa...`);
@@ -602,6 +626,7 @@ export const BulkPlottingModal: React.FC<BulkPlottingModalProps> = ({
     } finally {
       setSubmitting(false);
       setProgressText('');
+      setPendingAction(null);
     }
   };
 
@@ -1134,6 +1159,34 @@ export const BulkPlottingModal: React.FC<BulkPlottingModalProps> = ({
           subtitle={progressText || 'Memperbarui data_plotting dan status Master Siswa...'}
         />
       </div>
+
+      <AppleConfirmModal
+        isOpen={Boolean(pendingAction)}
+        onClose={() => !submitting && !creatingDudi && setPendingAction(null)}
+        onConfirm={() => {
+          if (pendingAction === 'create_dudi') {
+            void executeCreateNewDudi();
+          } else if (pendingAction === 'submit_plotting') {
+            void executeBulkPlotting();
+          }
+        }}
+        title={
+          pendingAction === 'create_dudi'
+            ? `Tambahkan Mitra DUDI "${newDudiName.trim()}"?`
+            : `Konfirmasi Plotting ${selectedStudents.length} Siswa ke ${selectedDudi?.namaDudi || 'DUDI'}?`
+        }
+        description={
+          pendingAction === 'create_dudi'
+            ? `DUDI baru beralamat di ${newDudiAlamat.trim()} akan disimpan ke Database Cloud Server dan langsung dipilih untuk penjadwalan.`
+            : `Penempatan PKL untuk ${selectedStudents.length} siswa dengan status "${statusPenempatan}" dan keberangkatan ${tanggalBerangkat} akan disimpan ke Cloud Server.`
+        }
+        sheetName={pendingAction === 'create_dudi' ? 'Master_DUDI' : 'data_plotting'}
+        confirmText={
+          pendingAction === 'create_dudi' ? 'Ya, Tambah DUDI' : 'Ya, Simpan Plotting'
+        }
+        variant={pendingAction === 'create_dudi' ? 'primary' : 'success'}
+        loading={submitting || creatingDudi}
+      />
     </div>
   );
 };

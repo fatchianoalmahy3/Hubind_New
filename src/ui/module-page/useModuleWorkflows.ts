@@ -86,6 +86,7 @@ export function useModuleWorkflows<T extends { id: string }>({
     phoneInput: '',
     alamat: '-',
     pdfUrl: '',
+    pdfError: '',
     generatingPdf: false,
     message: '',
   });

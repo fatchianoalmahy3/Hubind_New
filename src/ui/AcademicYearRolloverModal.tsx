@@ -11,6 +11,9 @@ import {
   X,
 } from 'lucide-react';
 import { GoogleSheetClient } from '../core/GoogleSheetClient';
+import { ToastManager } from '../core/ToastManager';
+import { AppleConfirmModal } from './AppleConfirmModal';
+import { CrudLoadingOverlay, TopProgressBar } from './CrudProgressFeedback';
 
 export interface AcademicYearRolloverModalProps {
   isOpen: boolean;
@@ -88,6 +91,7 @@ export const AcademicYearRolloverModal: React.FC<AcademicYearRolloverModalProps>
   const [activateImmediately, setActivateImmediately] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [pendingConfirmOpen, setPendingConfirmOpen] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
@@ -100,6 +104,7 @@ export const AcademicYearRolloverModal: React.FC<AcademicYearRolloverModalProps>
       setSelectedMasters(MASTER_ROLLOVER_OPTIONS.map((o) => o.sheetName));
       setActivateImmediately(true);
       setErrorMsg('');
+      setPendingConfirmOpen(false);
     }
   }, [isOpen]);
 
@@ -111,7 +116,7 @@ export const AcademicYearRolloverModal: React.FC<AcademicYearRolloverModalProps>
     );
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting) return;
     setErrorMsg('');
@@ -122,7 +127,31 @@ export const AcademicYearRolloverModal: React.FC<AcademicYearRolloverModalProps>
       return;
     }
 
+    if (mode === 'manual') {
+      const cleanId = parseSpreadsheetId(manualSpreadsheetInput);
+      if (!cleanId) {
+        setErrorMsg('ID atau URL Database Cloud Server baru wajib diisi pada mode manual.');
+        return;
+      }
+    }
+
+    setPendingConfirmOpen(true);
+  };
+
+  const executeRollover = async () => {
+    if (submitting) return;
+    const cleanYear = yearInput.trim();
     setSubmitting(true);
+    setErrorMsg('');
+    const toastId = ToastManager.getInstance().show(
+      mode === 'auto'
+        ? `Membuat Database TA ${cleanYear}...`
+        : `Mendaftarkan TA ${cleanYear}...`,
+      'pending',
+      mode === 'auto'
+        ? 'Menyiapkan database tahun ajaran baru & menyalin data master di Cloud Server'
+        : 'Menyimpan konfigurasi tahun ajaran baru ke Cloud Server'
+    );
     try {
       if (mode === 'auto') {
         const res = await client.createYearlySpreadsheetWithRollover({
@@ -136,17 +165,22 @@ export const AcademicYearRolloverModal: React.FC<AcademicYearRolloverModalProps>
         });
 
         if (!res.success) {
-          setErrorMsg(res.error || 'Gagal membuat Database Cloud Server tahun ajaran baru.');
+          const msg = res.error || 'Gagal membuat Database Cloud Server tahun ajaran baru.';
+          setErrorMsg(msg);
+          ToastManager.getInstance().update(toastId, 'Gagal Roll-over Tahun Ajaran', 'error', msg);
           return;
         }
+        ToastManager.getInstance().update(
+          toastId,
+          `Tahun Ajaran ${cleanYear} Siap`,
+          'success',
+          'Database baru dan data master terpilih berhasil disiapkan di Cloud Server.'
+        );
+        setPendingConfirmOpen(false);
         onSuccess?.();
         onClose();
       } else {
         const cleanId = parseSpreadsheetId(manualSpreadsheetInput);
-        if (!cleanId) {
-          setErrorMsg('ID atau URL Database Cloud Server baru wajib diisi pada mode manual.');
-          return;
-        }
         const ok = await client.addNewAcademicYear(
           cleanYear,
           cleanId,
@@ -154,14 +188,28 @@ export const AcademicYearRolloverModal: React.FC<AcademicYearRolloverModalProps>
           manualFormUrl.trim()
         );
         if (!ok) {
-          setErrorMsg('Gagal mendaftarkan Tahun Ajaran ke Cloud Server.');
+          const msg = 'Gagal mendaftarkan Tahun Ajaran ke Cloud Server.';
+          setErrorMsg(msg);
+          ToastManager.getInstance().update(toastId, 'Gagal Mendaftarkan TA', 'error', msg);
           return;
         }
+        ToastManager.getInstance().update(
+          toastId,
+          `Tahun Ajaran ${cleanYear} Terdaftar`,
+          'success',
+          'Konfigurasi Tahun Ajaran berhasil disimpan ke Cloud Server.'
+        );
+        setPendingConfirmOpen(false);
         onSuccess?.();
         onClose();
       }
+    } catch (err: any) {
+      const msg = err?.message || 'Terjadi kendala saat memproses Tahun Ajaran baru.';
+      setErrorMsg(msg);
+      ToastManager.getInstance().update(toastId, 'Gagal Memproses Tahun Ajaran', 'error', msg);
     } finally {
       setSubmitting(false);
+      setPendingConfirmOpen(false);
     }
   };
 
@@ -173,7 +221,7 @@ export const AcademicYearRolloverModal: React.FC<AcademicYearRolloverModalProps>
       }}
     >
       <div
-        className="bg-white rounded-2xl shadow-2xl w-full max-w-xl overflow-hidden border border-slate-200 flex flex-col max-h-[92vh]"
+        className="relative bg-white rounded-2xl shadow-2xl w-full max-w-xl overflow-hidden border border-slate-200 flex flex-col max-h-[92vh]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
@@ -200,6 +248,11 @@ export const AcademicYearRolloverModal: React.FC<AcademicYearRolloverModalProps>
             <X className="w-4 h-4" />
           </button>
         </div>
+
+        <TopProgressBar
+          active={submitting}
+          label="Memproses database tahun ajaran baru di Cloud Server"
+        />
 
         <form onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto text-xs">
           {/* Mode Switcher */}
@@ -445,7 +498,35 @@ export const AcademicYearRolloverModal: React.FC<AcademicYearRolloverModalProps>
             </button>
           </div>
         </form>
+
+        <CrudLoadingOverlay
+          visible={submitting}
+          title="Menyiapkan Tahun Ajaran Baru di Cloud Server..."
+          subtitle="Mohon tunggu sejenak sementara database & data master disiapkan."
+        />
       </div>
+
+      <AppleConfirmModal
+        isOpen={pendingConfirmOpen}
+        onClose={() => !submitting && setPendingConfirmOpen(false)}
+        onConfirm={() => void executeRollover()}
+        title={
+          mode === 'auto'
+            ? `Buat Database TA ${yearInput.trim()} & Salin ${selectedMasters.length} Master?`
+            : `Daftarkan Tahun Ajaran ${yearInput.trim()}?`
+        }
+        description={
+          mode === 'auto'
+            ? `Cloud Server akan menyiapkan database tahun ajaran ${yearInput.trim()}, menyalin master terpilih, dan ${
+                activateImmediately ? 'langsung mengaktifkannya.' : 'menyimpannya sebagai daftar TA.'
+              }`
+            : `ID Database Cloud Server yang Anda masukkan akan didaftarkan untuk Tahun Ajaran ${yearInput.trim()}.`
+        }
+        sheetName="Konfigurasi_Workspace"
+        confirmText={mode === 'auto' ? 'Ya, Buat & Salin Master' : 'Ya, Daftarkan TA'}
+        variant="primary"
+        loading={submitting}
+      />
     </div>
   );
 };

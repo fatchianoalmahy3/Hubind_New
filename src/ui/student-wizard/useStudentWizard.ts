@@ -50,6 +50,9 @@ export function useStudentWizard(isOpen: boolean) {
   );
 
   // Submission State
+  const [pendingSubmitPayload, setPendingSubmitPayload] = useState<Record<string, any> | null>(
+    null
+  );
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
   const [submissionResult, setSubmissionResult] = useState<any>(null);
@@ -93,6 +96,8 @@ export function useStudentWizard(isOpen: boolean) {
       } catch {
         // ignore storage access errors
       }
+    } else {
+      setPendingSubmitPayload(null);
     }
   }, [isOpen]);
 
@@ -127,6 +132,7 @@ export function useStudentWizard(isOpen: boolean) {
     setJamMulai('');
     setJamSelesai('');
     setLinkMaps('');
+    setPendingSubmitPayload(null);
     setSubmitError('');
     setSubmissionResult(null);
   };
@@ -256,7 +262,7 @@ export function useStudentWizard(isOpen: boolean) {
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitError('');
 
@@ -294,31 +300,50 @@ export function useStudentWizard(isOpen: boolean) {
       return;
     }
 
-    setSubmitting(true);
-    try {
-      const payload = {
-        nis: stripNisSymbols(studentData.nis) || studentData.nis,
-        nama: studentData.nama,
-        kelas: studentData.kelas,
-        jurusan: studentData.jurusan,
-        telepon: telepon.trim(),
-        alamat_domisili: alamatDomisili.trim(),
-        nama_orang_tua: namaOrtu.trim(),
-        telepon_orang_tua: teleponOrtu.trim(),
-        dudi_id: isDudiUnregistered ? 'custom_hubin' : selectedDudiId,
-        nama_dudi: customDudiName.trim(),
-        alamat_dudi: customDudiAddress.trim(),
-        bidang_dudi: customDudiField.trim() || '-',
-        hari_kerja: formatRangePair(hariMulai, hariSelesai),
-        jam_kerja: formatRangePair(jamMulai, jamSelesai),
-        link_maps: mapsCheck.normalizedUrl,
-        is_dudi_unregistered: isDudiUnregistered,
-      };
+    const payload = {
+      nis: stripNisSymbols(studentData.nis) || studentData.nis,
+      nama: studentData.nama,
+      kelas: studentData.kelas,
+      jurusan: studentData.jurusan,
+      telepon: telepon.trim(),
+      alamat_domisili: alamatDomisili.trim(),
+      nama_orang_tua: namaOrtu.trim(),
+      telepon_orang_tua: teleponOrtu.trim(),
+      dudi_id: isDudiUnregistered ? 'custom_hubin' : selectedDudiId,
+      nama_dudi: customDudiName.trim(),
+      alamat_dudi: customDudiAddress.trim(),
+      bidang_dudi: customDudiField.trim() || '-',
+      hari_kerja: formatRangePair(hariMulai, hariSelesai),
+      jam_kerja: formatRangePair(jamMulai, jamSelesai),
+      link_maps: mapsCheck.normalizedUrl,
+      is_dudi_unregistered: isDudiUnregistered,
+    };
 
+    setPendingSubmitPayload(payload);
+  };
+
+  const cancelSubmitApplication = () => {
+    if (submitting) return;
+    setPendingSubmitPayload(null);
+  };
+
+  const confirmSubmitApplication = async () => {
+    if (!pendingSubmitPayload || submitting) return;
+    const payload = pendingSubmitPayload;
+    setSubmitting(true);
+    setSubmitError('');
+    const toastId = ToastManager.getInstance().show(
+      'Mengirim Pengajuan PKL...',
+      'pending',
+      `Menyimpan pengajuan ${payload.nama} ke Cloud Server`
+    );
+
+    try {
       const json = await PublicPortalClient.submitApplication(payload);
 
       if (json.success && json.application) {
         clearDraft();
+        setPendingSubmitPayload(null);
         setSubmissionResult({
           ...json.application,
           verifiedInSpreadsheet: json.verifiedInSpreadsheet !== false,
@@ -326,13 +351,26 @@ export function useStudentWizard(isOpen: boolean) {
           savedAt: json.savedAt,
           deduplicated: json.deduplicated,
         });
-      } else {
-        setSubmitError(
-          json.message || 'Gagal mengirim pengajuan ke Cloud Server. Hubungi Admin Hubin.'
+        ToastManager.getInstance().update(
+          toastId,
+          json.deduplicated
+            ? 'Pengajuan Sudah Tercatat'
+            : 'Pengajuan Tersimpan di Cloud Server',
+          'success',
+          `${payload.nama} · ${payload.nama_dudi}`
         );
+      } else {
+        const msg =
+          json.message || 'Gagal mengirim pengajuan ke Cloud Server. Hubungi Admin Hubin.';
+        setPendingSubmitPayload(null);
+        setSubmitError(msg);
+        ToastManager.getInstance().update(toastId, 'Gagal Mengirim Pengajuan', 'error', msg);
       }
     } catch (e: any) {
-      setSubmitError(e?.message || 'Gagal mengirim pengajuan. Periksa koneksi internet Anda.');
+      const msg = e?.message || 'Gagal mengirim pengajuan. Periksa koneksi internet Anda.';
+      setPendingSubmitPayload(null);
+      setSubmitError(msg);
+      ToastManager.getInstance().update(toastId, 'Gagal Mengirim Pengajuan', 'error', msg);
     } finally {
       setSubmitting(false);
     }
@@ -384,6 +422,7 @@ export function useStudentWizard(isOpen: boolean) {
     linkMaps,
     setLinkMaps,
     mapsValidation,
+    pendingSubmitPayload,
     submitting,
     submitError,
     setSubmitError,
@@ -394,5 +433,7 @@ export function useStudentWizard(isOpen: boolean) {
     handleValidateBioAndNext,
     handleDudiChange,
     handleSubmit,
+    confirmSubmitApplication,
+    cancelSubmitApplication,
   };
 }

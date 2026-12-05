@@ -28,9 +28,11 @@ import {
   hasFilledWorkshopData,
   hasUnsavedStudentDraftContent,
   normalizeWorkshopDraft,
+  PETUGAS_DUDI_CACHE_KEY,
   readPortalSessionJson,
   writePortalSessionJson,
   type StoredDudiDraftCache,
+  type StoredPetugasDudiCache,
 } from './hooks/portalSessionStorage';
 import {
   useTeacherAuthAndDudiSession,
@@ -74,9 +76,11 @@ export function useTeacherMonitoring(isOpen: boolean, onSuccess?: () => void) {
   const submissionResetRef = useRef<{
     clearReceipt: () => void;
     clearGrades: () => void;
+    clearPendingConfirm: () => void;
   }>({
     clearReceipt: () => {},
     clearGrades: () => {},
+    clearPendingConfirm: () => {},
   });
 
   const reportValidationError = (msg: string) => {
@@ -93,6 +97,7 @@ export function useTeacherMonitoring(isOpen: boolean, onSuccess?: () => void) {
     dudi,
     effectivePetugasId,
     initialStudentIndex,
+    initialActiveStageNum,
     initHariRange,
     initJamRange,
     initPemimpin,
@@ -342,7 +347,14 @@ export function useTeacherMonitoring(isOpen: boolean, onSuccess?: () => void) {
         (fallbackStu && initStages[getStudentKey(fallbackStu, resolvedIdx)]) ||
         allEnabledUnion[0] ||
         1;
-      setSelectedDudiStage(firstOpenPendingStage ?? fallbackRec);
+      const hasExplicitInitialStage =
+        typeof initialActiveStageNum === 'number' &&
+        allEnabledUnion.includes(initialActiveStageNum);
+      setSelectedDudiStage(
+        hasExplicitInitialStage
+          ? (initialActiveStageNum as number)
+          : (firstOpenPendingStage ?? fallbackRec)
+      );
 
       // Initialize Stage 1 (Pengantaran) per-student TTD, Note & Student selection
       const allKeys = students.map((stu, idx) => getStudentKey(stu, idx));
@@ -407,6 +419,7 @@ export function useTeacherMonitoring(isOpen: boolean, onSuccess?: () => void) {
     {
       onBeforeOpenReset: () => {
         submissionResetRef.current.clearReceipt();
+        submissionResetRef.current.clearPendingConfirm();
         setPendingEditConfirm(null);
       },
       onBeforeSelectDudiReset: () => {
@@ -415,6 +428,7 @@ export function useTeacherMonitoring(isOpen: boolean, onSuccess?: () => void) {
         setDeliveryContactConfirmed(false);
         setDeliverySelectedKeys([]);
         submissionResetRef.current.clearReceipt();
+        submissionResetRef.current.clearPendingConfirm();
         setEditUnlockedKeys({});
         setPendingEditConfirm(null);
         setActiveFocusStudentKey(null);
@@ -432,6 +446,7 @@ export function useTeacherMonitoring(isOpen: boolean, onSuccess?: () => void) {
       onPopupContactVerified: () => setDeliveryContactConfirmed(true),
       onSelectStudentIndexSideEffect: () => setFormError(''),
       onBackToDudiListReset: () => {
+        submissionResetRef.current.clearPendingConfirm();
         setPendingEditConfirm(null);
         setPendingBatchValidationPopup(null);
         setActiveFocusStudentKey(null);
@@ -440,6 +455,7 @@ export function useTeacherMonitoring(isOpen: boolean, onSuccess?: () => void) {
       },
       onLogoutReset: () => {
         submissionResetRef.current.clearReceipt();
+        submissionResetRef.current.clearPendingConfirm();
         setPendingEditConfirm(null);
         setPendingBatchValidationPopup(null);
         setActiveFocusStudentKey(null);
@@ -680,6 +696,7 @@ export function useTeacherMonitoring(isOpen: boolean, onSuccess?: () => void) {
       submission.setEditingGradeByStudent({});
       submission.setGradeEditDrafts({});
     },
+    clearPendingConfirm: () => submission.setPendingSaveConfirm(null),
   };
 
   useUnloadGuard(submission.submitting || submission.savingGradeEdit || session.savingPopupContact);
@@ -1123,6 +1140,34 @@ export function useTeacherMonitoring(isOpen: boolean, onSuccess?: () => void) {
     deliverySelectedKeys,
   ]);
 
+  useEffect(() => {
+    if (
+      !session.isPinVerified ||
+      !selectedDudi ||
+      !selectedPetugasId ||
+      session.loadingStudents ||
+      selectedDudiStage === null
+    ) {
+      return;
+    }
+    writePortalSessionJson(PETUGAS_DUDI_CACHE_KEY, {
+      petugasId: selectedPetugasId,
+      petugasNama: session.selectedPetugasNama,
+      dudi: selectedDudi,
+      selectedStudentIndex,
+      activeStageNum: selectedDudiStage,
+      timestamp: Date.now(),
+    } satisfies StoredPetugasDudiCache);
+  }, [
+    session.isPinVerified,
+    selectedDudi,
+    selectedPetugasId,
+    session.selectedPetugasNama,
+    session.loadingStudents,
+    selectedStudentIndex,
+    selectedDudiStage,
+  ]);
+
   const updateVerifiedDudiPic = (nextPic: string) => {
     const cleanPic = String(nextPic || '').trim();
     if (!cleanPic) return;
@@ -1178,6 +1223,7 @@ export function useTeacherMonitoring(isOpen: boolean, onSuccess?: () => void) {
     formError,
     formErrorTrigger,
     saveReceipt: submission.saveReceipt,
+    pendingSaveConfirm: submission.pendingSaveConfirm,
     setFormError,
     dudiPemimpin: session.dudiPemimpin,
     setDudiPemimpin: session.setDudiPemimpin,
@@ -1294,6 +1340,8 @@ export function useTeacherMonitoring(isOpen: boolean, onSuccess?: () => void) {
     handleSaveEditedGrades: submission.handleSaveEditedGrades,
     handleSaveEditedGradesFor: submission.handleSaveEditedGradesFor,
     handleSaveSupervision: submission.handleSaveSupervision,
+    confirmPendingSave: submission.confirmPendingSave,
+    cancelPendingSave: submission.cancelPendingSave,
     handleContinueAfterSave: submission.handleContinueAfterSave,
     handleAcknowledgeComplianceNotice: session.handleAcknowledgeComplianceNotice,
     handlePetugasLogout: session.handlePetugasLogout,

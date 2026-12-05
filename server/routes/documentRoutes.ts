@@ -201,8 +201,10 @@ export function registerDocumentRoutes(app: Express): void {
         `421.5 / ___ / Hubin / SMK.PGRI2 / ${new Date().getFullYear()}`;
 
       const gasPayload = {
+        sourceSheet: targetSheet,
         perizinanId: targetId || `REQ-${Date.now()}`,
-        noPerizinan: targetId,
+        noPerizinan: pickField(existingRow || {}, 'ID_Perizinan', 'idPerizinan') || targetId,
+        noPengajuan: String(body.noPengajuan || '').trim() || pickField(existingRow || {}, 'No_Pengajuan', 'noPengajuan'),
         noSuratPermohonan: resolvedNoSurat,
         namaSiswa: namaSiswa || '-',
         nis: nisClean,
@@ -212,6 +214,20 @@ export function registerDocumentRoutes(app: Express): void {
         alamatDudi: alamatDudi || 'Di Tempat',
         tanggalSurat: String(body.tanggalSurat || '').trim() || getTodayWibIsoDate(),
         kepalaSekolah: String(body.kepalaSekolah || '').trim() || 'Kepala SMK PGRI 2 Ponorogo',
+        statusIzinOrtu: String(body.statusIzinOrtu || '').trim() || pickField(existingRow || {}, 'Status_Izin_Ortu', 'statusIzinOrtu'),
+        rentangTanggal: String(body.rentangTanggal || '').trim() || pickField(existingRow || {}, 'Rentang_Tanggal', 'rentangTanggal'),
+        tanggalMulaiIzin: String(body.tanggalMulaiIzin || '').trim() || pickField(existingRow || {}, 'Tgl_Mulai_Izin', 'tanggalMulaiIzin'),
+        tanggalSelesaiIzin: String(body.tanggalSelesaiIzin || '').trim() || pickField(existingRow || {}, 'Tgl_Selesai_Izin', 'tanggalSelesaiIzin'),
+        namaOrtuWali: String(body.namaOrtuWali || '').trim() || pickField(existingRow || {}, 'Nama_Ortu_Wali', 'namaOrtuWali'),
+        alasanIzin:
+          String(body.catatanPerizinan || body.alasanIzin || '').trim() ||
+          pickField(
+            existingRow || {},
+            'Catatan_Perizinan',
+            'catatanPerizinan',
+            'Alasan_Izin',
+            'alasanIzin'
+          ),
       };
 
       const { data: gasResult } = await callGasCustomAction<{
@@ -219,13 +235,23 @@ export function registerDocumentRoutes(app: Express): void {
         pdfUrl?: string;
         fileId?: string;
         fileName?: string;
-      }>('GENERATE_SURAT_IZIN_PDF', { data: gasPayload });
+      }>('GENERATE_SURAT_IZIN_PDF', { data: gasPayload }).catch((err: any) => {
+        const msg = String(err?.message || '');
+        if (/DriveApp|DocumentApp|getFoldersByName|do not have permission|auth\/drive/i.test(msg)) {
+          throw new PortalConfigError(
+            'GAS_PERMISSION_REQUIRED',
+            'Layanan Cloud Server (Apps Script) belum mendapat izin Google Drive & Docs. Buka Integrasi API Server -> file 04_PdfAndYearlyRollover -> jalankan fungsi authorizeDriveAndDocsPermissions() 1x (Run -> Review Permissions -> Allow), lalu Deploy New Version (Execute as: Me). Atau gunakan tombol "Cetak / PDF Lokal" di bawah ini.',
+            502
+          );
+        }
+        throw err;
+      });
 
       const pdfUrl = String(gasResult?.pdfUrl || '').trim();
       if (!pdfUrl) {
         throw new PortalConfigError(
           'GAS_WRITE_ERROR',
-          'Apps Script belum mengembalikan URL PDF. Pastikan Anda sudah memperbarui & Deploy ulang versi terbaru script GAS Web App.',
+          'Cloud Server belum mengembalikan URL PDF. Pastikan Anda sudah memperbarui & Deploy ulang versi terbaru script GAS Web App.',
           502
         );
       }
@@ -297,7 +323,17 @@ export function registerDocumentRoutes(app: Express): void {
           },
         },
         isServerlessRuntime ? 25_000 : 55_000
-      );
+      ).catch((err: any) => {
+        const msg = String(err?.message || '');
+        if (/DriveApp|DocumentApp|getFoldersByName|do not have permission|auth\/drive/i.test(msg)) {
+          throw new PortalConfigError(
+            'GAS_PERMISSION_REQUIRED',
+            'Layanan Cloud Server (Apps Script) belum mendapat izin Google Drive & Docs. Buka Integrasi API Server -> file 04_PdfAndYearlyRollover -> jalankan fungsi authorizeDriveAndDocsPermissions() 1x (Run -> Review Permissions -> Allow), lalu Deploy New Version (Execute as: Me).',
+            502
+          );
+        }
+        throw err;
+      });
 
       const pdfUrl = String(gasResult?.pdfUrl || '').trim();
       if (!pdfUrl) {

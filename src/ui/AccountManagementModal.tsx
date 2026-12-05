@@ -25,6 +25,7 @@ import { ToastManager } from '../core/ToastManager';
 import { usePagination } from '../hooks/usePagination';
 import { CrudLoadingOverlay, TopProgressBar } from './CrudProgressFeedback';
 import { PaginationBar } from './PaginationBar';
+import { AppleConfirmModal } from './AppleConfirmModal';
 
 interface AccountManagementModalProps {
   isOpen: boolean;
@@ -66,7 +67,12 @@ export const AccountManagementModal: React.FC<AccountManagementModalProps> = ({
   const [namaLengkap, setNamaLengkap] = useState('');
   const [jabatan, setJabatan] = useState('');
   const [status, setStatus] = useState<'Aktif' | 'Nonaktif'>('Aktif');
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [pendingConfirm, setPendingConfirm] = useState<
+    | { type: 'save'; label: string }
+    | { type: 'delete'; id: string; label: string }
+    | { type: 'bootstrap'; label: string }
+    | null
+  >(null);
 
   const {
     paginatedItems: paginatedAccounts,
@@ -123,7 +129,7 @@ export const AccountManagementModal: React.FC<AccountManagementModalProps> = ({
 
   useEffect(() => {
     if (isOpen) {
-      setConfirmDeleteId(null);
+      setPendingConfirm(null);
       loadAccounts();
     }
   }, [isOpen, loadAccounts]);
@@ -156,8 +162,31 @@ export const AccountManagementModal: React.FC<AccountManagementModalProps> = ({
     setFormOpen(true);
   };
 
-  const handleSubmitForm = async (e: React.FormEvent) => {
+  const handleSubmitForm = (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
+    setErrorMsg('');
+    const cleanUser = username.trim().toLowerCase();
+    if (cleanUser.length < 3) {
+      setErrorMsg('Username minimal 3 karakter.');
+      return;
+    }
+    if (!editingId && newPassword.trim().length < 6) {
+      setErrorMsg('Password akun baru minimal 6 karakter.');
+      return;
+    }
+    if (editingId && newPassword.trim() && newPassword.trim().length < 6) {
+      setErrorMsg('Password baru minimal 6 karakter bila diubah.');
+      return;
+    }
+    if (!namaLengkap.trim()) {
+      setErrorMsg('Nama Lengkap wajib diisi.');
+      return;
+    }
+    setPendingConfirm({ type: 'save', label: cleanUser });
+  };
+
+  const executeSaveForm = async () => {
     if (saving) return;
     setSaving(true);
     setErrorMsg('');
@@ -218,6 +247,7 @@ export const AccountManagementModal: React.FC<AccountManagementModalProps> = ({
       ToastManager.getInstance().update(toastId, 'Gagal Menyimpan Akun', 'error', msg);
     } finally {
       setSaving(false);
+      setPendingConfirm(null);
     }
   };
 
@@ -233,7 +263,6 @@ export const AccountManagementModal: React.FC<AccountManagementModalProps> = ({
     try {
       const updated = await LocalAccountAuthService.deleteAccount(id);
       setAccounts(updated);
-      setConfirmDeleteId(null);
       if (editingId === id) {
         setFormOpen(false);
       }
@@ -249,6 +278,7 @@ export const AccountManagementModal: React.FC<AccountManagementModalProps> = ({
       ToastManager.getInstance().update(toastId, 'Gagal Menghapus Akun', 'error', msg);
     } finally {
       setSaving(false);
+      setPendingConfirm(null);
     }
   };
 
@@ -278,6 +308,7 @@ export const AccountManagementModal: React.FC<AccountManagementModalProps> = ({
       ToastManager.getInstance().update(toastId, 'Gagal Inisialisasi Akun', 'error', msg);
     } finally {
       setBootstrapping(false);
+      setPendingConfirm(null);
     }
   };
 
@@ -358,7 +389,12 @@ export const AccountManagementModal: React.FC<AccountManagementModalProps> = ({
               {!syncedToSheet && isSuperAdmin && (
                 <button
                   type="button"
-                  onClick={handleBootstrap}
+                  onClick={() =>
+                    setPendingConfirm({
+                      type: 'bootstrap',
+                      label: '6 Akun Default Pengelola',
+                    })
+                  }
                   disabled={bootstrapping || saving}
                   className="h-8 px-3 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
@@ -457,50 +493,34 @@ export const AccountManagementModal: React.FC<AccountManagementModalProps> = ({
                               </span>
                             </td>
                             <td className="py-2.5 px-3.5 text-right whitespace-nowrap">
-                              {confirmDeleteId === acc.id ? (
-                                <div className="inline-flex items-center gap-1.5">
+                              <div className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => openEditForm(acc)}
+                                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                  title="Edit username / password / peran"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5 text-blue-600" />
+                                  <span>Edit</span>
+                                </button>
+                                {acc.id !== currentUser.id && (
                                   <button
                                     type="button"
-                                    disabled={isBusy}
-                                    onClick={() => handleDelete(acc.id)}
-                                    className="px-2.5 py-1 rounded bg-rose-600 hover:bg-rose-700 text-white font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                    onClick={() =>
+                                      setPendingConfirm({
+                                        type: 'delete',
+                                        id: acc.id,
+                                        label: acc.username,
+                                      })
+                                    }
+                                    className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-rose-50 hover:border-rose-200 text-rose-600 cursor-pointer"
+                                    title="Hapus akun"
+                                    aria-label={`Hapus akun ${acc.username}`}
                                   >
-                                    {saving && <Loader2 className="w-3 h-3 animate-spin" />}
-                                    <span>{saving ? 'Menghapus...' : 'Ya, Hapus'}</span>
+                                    <Trash2 className="w-3.5 h-3.5" />
                                   </button>
-                                  <button
-                                    type="button"
-                                    disabled={isBusy}
-                                    onClick={() => setConfirmDeleteId(null)}
-                                    className="px-2.5 py-1 rounded border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 font-semibold cursor-pointer disabled:opacity-50"
-                                  >
-                                    Batal
-                                  </button>
-                                </div>
-                              ) : (
-                                <div className="inline-flex items-center gap-1">
-                                  <button
-                                    type="button"
-                                    onClick={() => openEditForm(acc)}
-                                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold inline-flex items-center gap-1 cursor-pointer"
-                                    title="Edit username / password / peran"
-                                  >
-                                    <Edit3 className="w-3.5 h-3.5 text-blue-600" />
-                                    <span>Edit</span>
-                                  </button>
-                                  {acc.id !== currentUser.id && (
-                                    <button
-                                      type="button"
-                                      onClick={() => setConfirmDeleteId(acc.id)}
-                                      className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-rose-50 hover:border-rose-200 text-rose-600 cursor-pointer"
-                                      title="Hapus akun"
-                                      aria-label={`Hapus akun ${acc.username}`}
-                                    >
-                                      <Trash2 className="w-3.5 h-3.5" />
-                                    </button>
-                                  )}
-                                </div>
-                              )}
+                                )}
+                              </div>
                             </td>
                           </tr>
                         ))
@@ -711,6 +731,47 @@ export const AccountManagementModal: React.FC<AccountManagementModalProps> = ({
           subtitle="Mohon tunggu sejenak agar sinkronisasi akun selesai."
         />
       </div>
+
+      <AppleConfirmModal
+        isOpen={Boolean(pendingConfirm)}
+        onClose={() => !isBusy && setPendingConfirm(null)}
+        onConfirm={() => {
+          if (!pendingConfirm) return;
+          if (pendingConfirm.type === 'save') {
+            void executeSaveForm();
+          } else if (pendingConfirm.type === 'delete') {
+            void handleDelete(pendingConfirm.id);
+          } else {
+            void handleBootstrap();
+          }
+        }}
+        title={
+          pendingConfirm?.type === 'delete'
+            ? `Hapus Akun "${pendingConfirm.label}"?`
+            : pendingConfirm?.type === 'bootstrap'
+            ? 'Inisialisasi Akun Default ke Cloud Server?'
+            : editingId
+            ? `Konfirmasi Perubahan Akun "${pendingConfirm?.label || ''}"?`
+            : `Konfirmasi Tambah Akun "${pendingConfirm?.label || ''}"?`
+        }
+        description={
+          pendingConfirm?.type === 'delete'
+            ? 'Akun ini akan dihapus dari Database Cloud Server dan tidak lagi bisa digunakan untuk login.'
+            : pendingConfirm?.type === 'bootstrap'
+            ? 'Daftar 6 akun default pengelola (SuperAdmin, Hubin, Kepsek, Waka, Pokja, Kakomli) akan disimpan ke Database Cloud Server.'
+            : 'Perubahan kredensial & peran akun akan langsung tersinkron ke Database Cloud Server.'
+        }
+        sheetName={isSuperAdmin ? 'Master_Akun' : ''}
+        confirmText={
+          pendingConfirm?.type === 'delete'
+            ? 'Ya, Hapus Akun'
+            : pendingConfirm?.type === 'bootstrap'
+            ? 'Ya, Inisialisasi Akun'
+            : 'Ya, Simpan Perubahan'
+        }
+        variant={pendingConfirm?.type === 'delete' ? 'danger' : 'primary'}
+        loading={isBusy}
+      />
     </div>
   );
 };

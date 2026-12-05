@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Lock, SlidersHorizontal, X } from 'lucide-react';
 import { MONITORING_STAGES } from '../../core/types/schema';
 import { getStageValueByNumber } from '../../core/utils/monitoringHelpers';
+import { AppleConfirmModal } from '../AppleConfirmModal';
 import { DocMetaEntry, DocumentHubKey, SuratTugasAuditResult } from './documentHubConfig';
 
 interface DocumentParametersModalProps {
@@ -51,6 +52,8 @@ export const DocumentParametersModal: React.FC<DocumentParametersModalProps> = (
   syncingKepalaSekolah = false,
   onClose,
 }) => {
+  const [confirmOpen, setConfirmOpen] = useState(false);
+
   if (!isOpen) return null;
 
   return (
@@ -225,11 +228,12 @@ export const DocumentParametersModal: React.FC<DocumentParametersModalProps> = (
           <button
             type="button"
             disabled={syncingKepalaSekolah}
-            onClick={async () => {
+            onClick={() => {
               if (onSaveKepalaSekolahToCloud) {
-                await onSaveKepalaSekolahToCloud();
+                setConfirmOpen(true);
+              } else {
+                onClose();
               }
-              onClose();
             }}
             className="h-9 px-5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
           >
@@ -237,6 +241,24 @@ export const DocumentParametersModal: React.FC<DocumentParametersModalProps> = (
           </button>
         </div>
       </div>
+
+      <AppleConfirmModal
+        isOpen={confirmOpen}
+        onClose={() => !syncingKepalaSekolah && setConfirmOpen(false)}
+        onConfirm={async () => {
+          if (onSaveKepalaSekolahToCloud) {
+            await onSaveKepalaSekolahToCloud();
+          }
+          setConfirmOpen(false);
+          onClose();
+        }}
+        title="Terapkan Parameter & Simpan ke Cloud Server?"
+        description={`Nama penandatangan "${kepalaSekolah || 'Kepala Sekolah'}" dan parameter surat "${nomorSurat}" akan diterapkan serta disinkronkan ke Cloud Server.`}
+        sheetName="Master_Akun"
+        confirmText="Ya, Terapkan & Simpan"
+        variant="primary"
+        loading={syncingKepalaSekolah}
+      />
     </div>
   );
 };

@@ -47,9 +47,9 @@ export function buildGasApiModules(): GasScriptModule[] {
       id: 'pdf',
       filename: '04_PdfAndYearlyRollover.gs',
       shortLabel: '04. PDF & Tahun Ajaran',
-      title: 'Generator Spreadsheet Tahunan & Ekspor Paket PDF',
-      description: 'Membuat database Spreadsheet tahun ajaran baru beserta cetak Surat Perizinan & Bundel Monitoring PDF.',
-      mainFunction: 'handleCreateYearlySpreadsheet() & PDF',
+      title: 'Generator Database Tahunan & Ekspor Paket PDF',
+      description: 'Membuat database Cloud Server tahun ajaran baru beserta cetak Surat Perizinan & Bundel Monitoring PDF.',
+      mainFunction: 'authorizeDriveAndDocsPermissions() & PDF',
       code: buildGasPdfAndRolloverCode(),
     },
   ];

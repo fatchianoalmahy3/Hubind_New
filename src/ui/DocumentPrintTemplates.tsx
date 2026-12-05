@@ -10,8 +10,6 @@ import {
   normalizeSignatureSvgPath,
   parseRangePair,
 } from '../core/utils/monitoringHelpers';
-import { buildOfficialQrSignaturePayload } from '../core/utils/raportCriteriaHelpers';
-import { QrCodeSvg } from './QrCodeSvg';
 import {
   buildOfficialDocumentId,
   OfficialDocumentFooter,
@@ -63,13 +61,13 @@ export const OfficialSchoolKop0708: React.FC<OfficialSchoolKop0708Props> = ({
   const isSuratTugas = variant === 'surat_tugas' || showRightLogo === false;
 
   return (
-    <div className="border-b-[3px] border-double border-blue-900 pb-1.5 mb-2.5 flex items-center gap-3">
+    <div className="border-b-[3px] border-double border-blue-900 pb-1.5 mb-2.5 flex items-center gap-2 font-serif">
       {isSuratTugas ? (
-        <div className="w-[148px] h-[130px] ml-0.5 shrink-0 flex items-center justify-center">
+        <div className="w-[132px] h-[118px] shrink-0 flex items-center justify-center">
           <img
             src="/assets/logo-pgri.png"
             alt="Logo PGRI"
-            className="w-[148px] h-[130px] object-contain"
+            className="w-[132px] h-[118px] object-contain"
             referrerPolicy="no-referrer"
             onError={(e) => {
               e.currentTarget.style.display = 'none';
@@ -90,31 +88,31 @@ export const OfficialSchoolKop0708: React.FC<OfficialSchoolKop0708Props> = ({
         </div>
       )}
 
-      <div className="flex-1 text-center font-serif leading-[1.2] min-w-0">
+      <div className="flex-1 text-center font-serif leading-[1.18] min-w-0">
         {isSuratTugas && (
           <>
-            <div className="text-[10.5pt] font-bold uppercase tracking-[0.02em] text-blue-900">
+            <div className="text-[11pt] font-bold uppercase tracking-[0.01em] text-blue-900">
               PERWAKILAN YAYASAN PEMBINA LEMBAGA PENDIDIKAN
             </div>
-            <div className="text-[10.5pt] font-bold uppercase tracking-[0.02em] text-blue-900">
+            <div className="text-[11pt] font-bold uppercase tracking-[0.01em] text-blue-900">
               PERSATUAN GURU REPUBLIK INDONESIA ( YPLP-PGRI )
             </div>
-            <div className="text-[10.5pt] font-bold uppercase tracking-[0.02em] text-blue-900">
+            <div className="text-[11pt] font-bold uppercase tracking-[0.01em] text-blue-900">
               KABUPATEN PONOROGO - JAWA TIMUR
             </div>
           </>
         )}
-        <div className="text-[18pt] font-bold uppercase tracking-[0.03em] text-red-700 leading-tight mt-0.5">
+        <div className="text-[20pt] font-bold uppercase tracking-[0.02em] text-red-700 leading-tight mt-0.5">
           SMK PGRI 2 PONOROGO
         </div>
-        <div className="text-[10.5pt] font-bold uppercase tracking-[0.03em] text-blue-900">
+        <div className="text-[11pt] font-bold uppercase tracking-[0.02em] text-blue-900">
           TERAKREDITASI A
         </div>
-        <div className="text-[9.5pt] text-blue-950 mt-0.5">
+        <div className="text-[10pt] text-blue-950 mt-0.5 whitespace-nowrap">
           Alamat : Jl. Soekarno - Hatta , Kertosari, Babadan, Ponorogo, Telp. 0352-461821/Fax. 0352-462659
         </div>
-        <div className="text-[9.5pt] text-blue-950">
-          Website : <span className="underline">www.smkpgri2ponorogo.com</span> &nbsp;&nbsp;&nbsp;&nbsp;&nbsp; E-mail : smkpgri2ponorogo@yahoo.com
+        <div className="text-[10pt] text-blue-950 whitespace-nowrap">
+          Website : <span className="underline">www.smkpgri2ponorogo.com</span> &nbsp;&nbsp;&nbsp;&nbsp; E-mail : smkpgri2ponorogo@yahoo.com
         </div>
       </div>
     </div>
@@ -157,7 +155,7 @@ export const SuratTugas0708Sheet: React.FC<SuratTugas0708Props> = ({
             <OfficialSchoolKop0708 variant="surat_tugas" />
 
         <div className="text-center mt-1.5 mb-3">
-          <div className="text-[13pt] font-bold uppercase underline tracking-[0.16em]">
+          <div className="text-[12pt] font-bold uppercase underline tracking-[0.16em]">
             SURAT TUGAS
           </div>
           <div className="text-[12pt] font-serif mt-0.5">
@@ -292,19 +290,8 @@ export const SuratTugas0708Sheet: React.FC<SuratTugas0708Props> = ({
           <div className="text-center pt-2 text-[12pt] print-avoid-break">
             <div>Mengetahui,</div>
             <div>Pimpinan / Direktur</div>
-            <div className="text-[11pt] text-black mt-0.5">{namaDudi}</div>
-            <div className="py-1.5 flex justify-center">
-              <QrCodeSvg
-                value={buildOfficialQrSignaturePayload({
-                  docTitle: 'SURAT TUGAS MONITORING',
-                  nomorSurat,
-                  signerName: namaPemimpinDudi || 'Pimpinan DUDI',
-                  signerTitle: 'Pimpinan / Direktur DUDI',
-                  dudiName: namaDudi,
-                })}
-                size={56}
-              />
-            </div>
+            <div className="text-[12pt] text-black mt-0.5">{namaDudi}</div>
+            <div className="h-14" />
             <div className="font-bold underline">
               {namaPemimpinDudi && namaPemimpinDudi !== '-'
                 ? namaPemimpinDudi
@@ -724,10 +711,10 @@ export const LembarPenilaianKurmerSheet: React.FC<LembarPenilaianKurmerProps> = 
           <td>
             <div className="space-y-1.5">
         <div className="text-center pb-1.5 border-b-2 border-black leading-tight">
-          <div className="text-[13.5pt] font-bold uppercase tracking-wide">
+          <div className="text-[12pt] font-bold uppercase tracking-wide">
             LEMBAR PENILAIAN
           </div>
-          <div className="text-[13.5pt] font-bold uppercase tracking-wide">
+          <div className="text-[12pt] font-bold uppercase tracking-wide">
             PRAKTIK KERJA LAPANGAN
           </div>
         </div>
@@ -878,20 +865,10 @@ export const LembarPenilaianKurmerSheet: React.FC<LembarPenilaianKurmerProps> = 
             <div className="text-center min-w-[230px] max-w-[340px]">
               <div>Mengetahui,</div>
               <div className="font-bold">Pembimbing DUDI</div>
-              <div className="text-[11pt] text-black mt-0.5">
+              <div className="text-[12pt] text-black mt-0.5">
                 {namaDudi && namaDudi !== '-' ? namaDudi : '..........................................'}
               </div>
-              <div className="py-1.5 flex justify-center">
-                <QrCodeSvg
-                  value={buildOfficialQrSignaturePayload({
-                    docTitle: 'LEMBAR PENILAIAN PKL',
-                    signerName: namaPembimbingDudi || 'Pembimbing DUDI',
-                    signerTitle: 'Pembimbing DUDI',
-                    dudiName: `${namaDudi} - ${namaSiswa}`,
-                  })}
-                  size={58}
-                />
-              </div>
+              <div className="h-14" />
               <div className="font-bold underline">
                 {namaPembimbingDudi && namaPembimbingDudi !== '-'
                   ? namaPembimbingDudi

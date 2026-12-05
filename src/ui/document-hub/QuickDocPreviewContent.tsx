@@ -239,7 +239,7 @@ export const QuickDocPreviewContent: React.FC<{
     return (
       <div className="flex-1 flex flex-col justify-between font-serif text-black text-[12pt] leading-[1.35]">
         <div className="space-y-4">
-        <div className="text-center font-bold uppercase underline text-[13pt] tracking-wide">
+        <div className="text-center font-bold uppercase underline text-[12pt] tracking-wide">
           LEMBAR PERMOHONAN REKOMENDASI PRAKERIN
         </div>
         <div className="text-center text-[12pt] text-black">
@@ -287,7 +287,7 @@ export const QuickDocPreviewContent: React.FC<{
             <span className="font-bold text-black">[ &nbsp; ] DISETUJUI</span>
             <span className="font-bold text-black">[ &nbsp; ] DITOLAK</span>
           </div>
-          <div className="text-[11pt] text-black">
+          <div className="text-[12pt] text-black">
             Catatan Kakomli: {student.catatanKakomli || '...............................................................'}
           </div>
         </div>
@@ -296,12 +296,10 @@ export const QuickDocPreviewContent: React.FC<{
           <div className="flex flex-col items-center text-center">
             <div>Mengetahui Tempat PKL,</div>
             <div className="font-bold">Pimpinan / Pembimbing DUDI</div>
-            <div className="h-[88px] shrink-0 flex items-center justify-center py-1">
-              {useQrForDudi ? <QrCodeSvg value={verifyUrl} size={60} /> : null}
-            </div>
+            <div className="h-[88px] shrink-0" />
             <div className="mt-auto">
               <div className="font-bold underline">{signName}</div>
-              <div className="text-[10.5pt] text-black">{dudiName}</div>
+              <div className="text-[12pt] text-black">{dudiName}</div>
             </div>
           </div>
 
@@ -322,7 +320,7 @@ export const QuickDocPreviewContent: React.FC<{
             <div className="h-[88px] shrink-0" />
             <div className="mt-auto">
               <div className="font-bold underline">................................................</div>
-              <div className="text-[10.5pt] text-black">NIP. ..................................</div>
+              <div className="text-[12pt] text-black">NIP. ..................................</div>
             </div>
           </div>
         </div>
@@ -371,13 +369,20 @@ export const QuickDocPreviewContent: React.FC<{
     const nomorSuratIzin =
       String(student.noSuratPermohonan || student.No_Surat_Permohonan || '').trim() ||
       customNomorSurat;
+    const keteranganIzin = String(
+      student.catatanPerizinan ||
+        student.Catatan_Perizinan ||
+        student.alasanIzin ||
+        student.Alasan_Izin ||
+        ''
+    ).trim();
 
     return (
-      <div className="flex-1 flex flex-col justify-between font-serif text-[12pt] leading-[1.4] text-black">
+      <div className="flex-1 flex flex-col justify-between font-serif text-[12pt] leading-[1.38] text-black">
         <div>
         {includeKop && !isOverprintOnly && <HubindIzinKop />}
 
-        <div className="flex justify-between items-start gap-6 text-[11.5pt]">
+        <div className="flex justify-between items-start gap-6 text-[12pt]">
           <table className="border-collapse">
             <tbody>
               <tr>
@@ -402,27 +407,27 @@ export const QuickDocPreviewContent: React.FC<{
           <div className="shrink-0 pt-0.5">Ponorogo, {documentDate}</div>
         </div>
 
-        <div className="mt-5 text-[11.5pt] leading-[1.4]">
+        <div className="mt-5 text-[12pt] leading-[1.38]">
           <div>Kepada Yth. Bapak / Ibu</div>
           <div className="flex items-start mt-0.5">
-            <div className="w-[145px] shrink-0">Pimpinan / Direktur</div>
+            <div className="w-[155px] shrink-0">Pimpinan / Direktur</div>
             <div className="flex-1 min-w-0">
               <div className="font-bold">{dudiName}</div>
               {cleanAlamatBaris !== '-' && (
-                <div className="text-[11pt]">{cleanAlamatBaris}</div>
+                <div className="text-[12pt]">{cleanAlamatBaris}</div>
               )}
             </div>
           </div>
           <div className="flex items-start mt-0.5">
-            <div className="w-[145px] shrink-0 text-right pr-6">Di</div>
+            <div className="w-[155px] shrink-0 text-right pr-6">Di</div>
             <div className="font-bold">{cityLabel}</div>
           </div>
         </div>
 
-        <div className="mt-7 text-[11.5pt] leading-[1.45]">
+        <div className="mt-6 text-[12pt] leading-[1.4]">
           <p className="mb-2">Dengan ini kami menerangkan peserta didik kami bernama :</p>
 
-          <table className="w-full border-collapse border border-black text-[11.5pt] my-2">
+          <table className="w-full border-collapse border border-black text-[12pt] my-2">
             <thead>
               <tr>
                 <th className="border border-black py-1 px-2 w-14 text-center font-bold uppercase">
@@ -454,25 +459,32 @@ export const QuickDocPreviewContent: React.FC<{
             Pimpinan. {getPerizinanReasonSegment(student.statusIzinOrtu)}
           </p>
 
-          <table className="border-collapse mt-2 text-[11.5pt]">
+          <table className="border-collapse mt-2 text-[12pt]">
             <tbody>
               <tr>
-                <td className="w-[120px] py-0.5 font-bold align-top">Hari</td>
+                <td className="w-[125px] py-0.5 font-bold align-top">Hari</td>
                 <td className="pr-2 py-0.5 font-bold align-top">:</td>
                 <td className="py-0.5 font-bold align-top">{hariDisplay}</td>
               </tr>
               <tr>
-                <td className="w-[120px] py-0.5 font-bold align-top">Tanggal</td>
+                <td className="w-[125px] py-0.5 font-bold align-top">Tanggal</td>
                 <td className="pr-2 py-0.5 font-bold align-top">:</td>
                 <td className="py-0.5 font-bold align-top">{tanggalDisplay}</td>
               </tr>
+              {keteranganIzin && keteranganIzin !== '-' && (
+                <tr>
+                  <td className="w-[125px] py-0.5 font-bold align-top">Keterangan</td>
+                  <td className="pr-2 py-0.5 font-bold align-top">:</td>
+                  <td className="py-0.5 align-top">{keteranganIzin}</td>
+                </tr>
+              )}
             </tbody>
           </table>
 
           <p className="mt-5">Demikian atas kerjasamanya kami ucapkan terima kasih</p>
         </div>
 
-        <div className="flex justify-end mt-10 text-[11.5pt] print-avoid-break">
+        <div className="flex justify-end mt-8 text-[12pt] print-avoid-break">
           <div className="text-center min-w-[235px]">
             <div>Waka Hubungan Industri</div>
             <div>SMK PGRI 2 Ponorogo</div>
@@ -564,7 +576,7 @@ export const QuickDocPreviewContent: React.FC<{
             <div>Kepala SMK PGRI 2 Ponorogo,</div>
             <div className="h-16" />
             <div className="font-bold underline">{kepalaSekolah || '................................................'}</div>
-            <div className="text-[10.5pt] text-black">NIP. ..................................</div>
+            <div className="text-[12pt] text-black">NIP. ..................................</div>
           </div>
         </div>
 
@@ -599,7 +611,7 @@ export const QuickDocPreviewContent: React.FC<{
     return (
       <div className="flex-1 flex flex-col justify-between font-serif text-black text-[12pt] leading-[1.35]">
         <div className="space-y-4">
-        <div className="text-center font-bold uppercase underline text-[13pt] tracking-wide">
+        <div className="text-center font-bold uppercase underline text-[12pt] tracking-wide">
           INSTRUMEN MONITORING 8 TAHAP
         </div>
         <div className="text-center text-[12pt] text-black">
@@ -624,7 +636,7 @@ export const QuickDocPreviewContent: React.FC<{
               }
             >
               <div className={`font-bold ${st.color}`}>{st.title}</div>
-              <div className="text-[11pt] text-black">
+              <div className="text-[12pt] text-black">
                 {st.desc}
               </div>
             </div>
@@ -706,7 +718,7 @@ export const QuickDocPreviewContent: React.FC<{
     return (
       <div className="flex-1 flex flex-col justify-between font-serif text-black text-[12pt] leading-[1.35]">
         <div className="space-y-4">
-        <div className="text-center font-bold uppercase underline text-[13pt] tracking-wide">
+        <div className="text-center font-bold uppercase underline text-[12pt] tracking-wide">
           LEMBAR PENILAIAN PRAKTIK KERJA INDUSTRI (DUDI)
         </div>
         <div className="text-center text-[12pt] text-black">
@@ -727,7 +739,7 @@ export const QuickDocPreviewContent: React.FC<{
                 <td className="border border-black p-2 text-center">{row.no}</td>
                 <td className="border border-black p-2">
                   <div className="font-bold">{row.title}</div>
-                  <div className="text-[10.5pt] text-black">{row.desc}</div>
+                  <div className="text-[12pt] text-black">{row.desc}</div>
                 </td>
                 <td className="border border-black p-2 text-center font-bold tabular-nums">{row.val}</td>
               </tr>
@@ -745,26 +757,20 @@ export const QuickDocPreviewContent: React.FC<{
 
         <div className="flex justify-between items-stretch gap-8 px-4 mt-10 font-serif text-[12pt] print-avoid-break">
           <div className="flex flex-col items-start justify-end">
-            {useQrForDudi ? (
-              <div className="h-[78px]" />
-            ) : (
-              <div className="mt-auto">
-                <div className="text-black italic text-[11pt]">Cap Stempel DUDI</div>
-                <div className="w-24 h-24 border border-dashed border-black rounded-full flex items-center justify-center text-[10pt] text-black">
-                  STEMPEL
-                </div>
+            <div className="mt-auto">
+              <div className="text-black italic text-[12pt]">Cap Stempel DUDI</div>
+              <div className="w-24 h-24 border border-dashed border-black rounded-full flex items-center justify-center text-[10pt] text-black">
+                STEMPEL
               </div>
-            )}
+            </div>
           </div>
           <div className="min-w-[230px] flex flex-col items-center text-center">
             <div>Ponorogo, {documentDate}</div>
             <div className="font-bold mt-1">Pembimbing / Kepala Industri,</div>
-            <div className="h-[78px] shrink-0 flex items-center justify-center py-1">
-              {useQrForDudi ? <QrCodeSvg value={verifyUrl} size={64} /> : null}
-            </div>
+            <div className="h-[78px] shrink-0" />
             <div className="mt-auto">
               <div className="font-bold underline">{signName}</div>
-              <div className="text-[10.5pt] text-black">{dudiName}</div>
+              <div className="text-[12pt] text-black">{dudiName}</div>
             </div>
           </div>
         </div>
@@ -842,12 +848,10 @@ export const QuickDocPreviewContent: React.FC<{
           <div className="flex flex-col items-center text-center">
             <div>Diterima Oleh,</div>
             <div className="font-bold">Pimpinan / Pembimbing DUDI</div>
-            <div className="h-[88px] shrink-0 flex items-center justify-center py-1">
-              {useQrForDudi ? <QrCodeSvg value={verifyUrl} size={60} /> : null}
-            </div>
+            <div className="h-[88px] shrink-0" />
             <div className="mt-auto">
               <div className="font-bold underline">{signName}</div>
-              <div className="text-[10.5pt] text-black">{dudiName}</div>
+              <div className="text-[12pt] text-black">{dudiName}</div>
             </div>
           </div>
 
@@ -868,7 +872,7 @@ export const QuickDocPreviewContent: React.FC<{
             <div className="h-[88px] shrink-0" />
             <div className="mt-auto">
               <div className="font-bold underline">{guruName !== '-' ? guruName : '................................................'}</div>
-              <div className="text-[10.5pt] text-black">SMK PGRI 2 Ponorogo</div>
+              <div className="text-[12pt] text-black">SMK PGRI 2 Ponorogo</div>
             </div>
           </div>
         </div>
@@ -942,12 +946,10 @@ export const QuickDocPreviewContent: React.FC<{
           <div className="flex flex-col items-center text-center">
             <div>Diserahkan Kembali Oleh,</div>
             <div className="font-bold">Pimpinan / Pembimbing DUDI</div>
-            <div className="h-[88px] shrink-0 flex items-center justify-center py-1">
-              {useQrForDudi ? <QrCodeSvg value={verifyUrl} size={60} /> : null}
-            </div>
+            <div className="h-[88px] shrink-0" />
             <div className="mt-auto">
               <div className="font-bold underline">{signName}</div>
-              <div className="text-[10.5pt] text-black">{dudiName}</div>
+              <div className="text-[12pt] text-black">{dudiName}</div>
             </div>
           </div>
 
@@ -982,7 +984,7 @@ export const QuickDocPreviewContent: React.FC<{
             </div>
             <div className="mt-auto">
               <div className="font-bold underline">Herni Hardianto. S. Kom</div>
-              <div className="text-[10.5pt] text-black">SMK PGRI 2 Ponorogo</div>
+              <div className="text-[12pt] text-black">SMK PGRI 2 Ponorogo</div>
             </div>
           </div>
         </div>
@@ -1125,7 +1127,7 @@ export const QuickDocPreviewContent: React.FC<{
       }`}
     >
       <div className="space-y-4">
-      <div className="flex justify-between items-center text-[11pt] font-serif font-bold text-amber-900 border-b border-amber-200 pb-2">
+      <div className="flex justify-between items-center text-[12pt] font-serif font-bold text-amber-900 border-b border-amber-200 pb-2">
         <span>BLANGKO SERTIFIKAT RESMI</span>
         <span className="bg-amber-100 text-amber-900 px-3 py-1 rounded border border-amber-300 tabular-nums">
           NO. SERI: {student.noSeriBlangko || '(Belum Diisi)'}
@@ -1151,7 +1153,7 @@ export const QuickDocPreviewContent: React.FC<{
 
       <div className="text-center text-[12pt] font-serif text-black leading-relaxed max-w-lg mx-auto">
         Telah menyelesaikan Praktik Kerja Industri (Prakerin) di <b>{dudiName}</b> dengan Rata-rata Nilai DUDI:{' '}
-        <b className="text-emerald-700 text-[13pt]">
+        <b className="text-emerald-700 text-[12pt]">
           {student.nilaiRataRata ??
             student.Nilai_rata_rata ??
             student.Nilai_Rata_Rata ??
@@ -1161,7 +1163,7 @@ export const QuickDocPreviewContent: React.FC<{
             '-'}
         </b>{' '}
         (Predikat: <b>{student.predikat || '-'}</b>).
-        <div className="mt-2 pt-2 border-t border-amber-200/70 text-[11pt] text-black grid grid-cols-2 sm:grid-cols-4 gap-1.5 font-serif tabular-nums">
+        <div className="mt-2 pt-2 border-t border-amber-200/70 text-[12pt] text-black grid grid-cols-2 sm:grid-cols-4 gap-1.5 font-serif tabular-nums">
           <span>K3LH: <b>{student.nilaiK3lh ?? student.Nilai_K3LH ?? '-'}</b></span>
           <span>Softskills: <b>{student.nilaiSoftskill ?? student.Nilai_Softskills ?? student.Nilai_Softskill ?? '-'}</b></span>
           <span>Hardskills: <b>{student.nilaiKompetensiTeknis ?? student.Nilai_Hardskills ?? student.Nilai_Kompetensi_Teknis ?? '-'}</b></span>
@@ -1177,7 +1179,7 @@ export const QuickDocPreviewContent: React.FC<{
           </div>
           <div className="mt-auto">
             <div className="font-bold underline">{signName}</div>
-            <div className="text-[10.5pt] text-black">{dudiName}</div>
+            <div className="text-[12pt] text-black">{dudiName}</div>
           </div>
         </div>
         <div className="flex flex-col items-center text-center">
@@ -1185,7 +1187,7 @@ export const QuickDocPreviewContent: React.FC<{
           <div className="h-[92px] shrink-0" />
           <div className="mt-auto">
             <div className="font-bold underline">{kepalaSekolah || '................................................'}</div>
-            <div className="text-[10.5pt] text-black">NIP. ..................................</div>
+            <div className="text-[12pt] text-black">NIP. ..................................</div>
           </div>
         </div>
       </div>

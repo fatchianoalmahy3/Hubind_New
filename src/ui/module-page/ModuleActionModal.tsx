@@ -1,8 +1,9 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Loader2, X } from 'lucide-react';
 import { Dudi, Guru } from '../../core/types/schema';
 import { formatNisVisual } from '../../core/utils/nisHelpers';
 import { normalizeRelationText } from '../../core/utils/relationHelpers';
+import { AppleConfirmModal } from '../AppleConfirmModal';
 import { CrudLoadingOverlay, TopProgressBar } from '../CrudProgressFeedback';
 
 export interface ModuleActionModalState {
@@ -32,7 +33,42 @@ export const ModuleActionModal: React.FC<ModuleActionModalProps> = ({
   guruList,
   onSubmit,
 }) => {
+  const [pendingConfirmOpen, setPendingConfirmOpen] = useState(false);
+
+  useEffect(() => {
+    if (!state.isOpen) {
+      setPendingConfirmOpen(false);
+    }
+  }, [state.isOpen]);
+
   if (!state.isOpen || !state.row) return null;
+
+  const confirmConfig =
+    state.type === 'reject_kakomli'
+      ? {
+          title: 'Konfirmasi Tolak Pengajuan PKL?',
+          description: `Pengajuan atas nama ${state.row.namaSiswa} akan ditolak dengan catatan: "${
+            state.reason.trim() || '-'
+          }".`,
+          confirmText: 'Ya, Tolak Pengajuan',
+          variant: 'danger' as const,
+          sheetName: 'Data_Pengajuan_PKL',
+        }
+      : state.type === 'transfer_dudi'
+      ? {
+          title: 'Konfirmasi Mutasi / Pindah DUDI?',
+          description: `${state.row.namaSiswa} akan dipindahkan ke ${state.newDudi || '-'} bersama pembimbing ${state.guruPendamping || '-'}. Penempatan lama akan dicatat sebagai Pindah DUDI.`,
+          confirmText: 'Ya, Proses Pindah DUDI',
+          variant: 'primary' as const,
+          sheetName: 'data_plotting',
+        }
+      : {
+          title: 'Konfirmasi Jadwalkan Pemberangkatan PKL?',
+          description: `${state.row.namaSiswa} (${state.row.dudiTujuan || '-'}) akan dijadwalkan berangkat pada ${state.tanggalBerangkat || '-'} bersama ${state.guruPendamping || '-'}.`,
+          confirmText: 'Ya, Simpan Jadwal',
+          variant: 'primary' as const,
+          sheetName: 'Data_Pengajuan_PKL',
+        };
 
   return (
     <div
@@ -68,7 +104,14 @@ export const ModuleActionModal: React.FC<ModuleActionModalProps> = ({
 
         <TopProgressBar active={state.submitting} label="Menyimpan aksi modul ke Cloud Server" />
 
-        <form onSubmit={onSubmit} className="p-5 space-y-4 text-xs">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (state.submitting) return;
+            setPendingConfirmOpen(true);
+          }}
+          className="p-5 space-y-4 text-xs"
+        >
           {state.type === 'reject_kakomli' ? (
             <div>
               <label className="block font-semibold text-slate-700 mb-1.5">
@@ -282,6 +325,21 @@ export const ModuleActionModal: React.FC<ModuleActionModalProps> = ({
           }
         />
       </div>
+
+      <AppleConfirmModal
+        isOpen={pendingConfirmOpen}
+        onClose={() => !state.submitting && setPendingConfirmOpen(false)}
+        onConfirm={async () => {
+          await onSubmit({ preventDefault: () => {} } as React.FormEvent);
+          setPendingConfirmOpen(false);
+        }}
+        title={confirmConfig.title}
+        description={confirmConfig.description}
+        sheetName={confirmConfig.sheetName}
+        confirmText={confirmConfig.confirmText}
+        variant={confirmConfig.variant}
+        loading={state.submitting}
+      />
     </div>
   );
 };

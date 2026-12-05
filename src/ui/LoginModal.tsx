@@ -19,12 +19,14 @@ interface LoginModalProps {
   isOpen: boolean;
   onClose: () => void;
   onLoginSuccess: (user: AdminSessionUser) => void;
+  standalone?: boolean;
 }
 
 export const LoginModal: React.FC<LoginModalProps> = ({
   isOpen,
   onClose,
   onLoginSuccess,
+  standalone = false,
 }) => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -65,7 +67,9 @@ export const LoginModal: React.FC<LoginModalProps> = ({
         `Login berhasil sebagai ${session.user.title} (${session.user.username})`
       );
       onLoginSuccess(session.user);
-      onClose();
+      if (!standalone) {
+        onClose();
+      }
     } catch (err: any) {
       const msg = err?.message || 'Username atau Password tidak sesuai.';
       setErrorMsg(msg);
@@ -77,8 +81,12 @@ export const LoginModal: React.FC<LoginModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200"
-      onClick={onClose}
+      className={
+        standalone
+          ? 'min-h-[100dvh] w-full flex items-center justify-center p-4 bg-slate-100'
+          : 'fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200'
+      }
+      onClick={standalone ? undefined : onClose}
     >
       <div
         className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md max-h-[92vh] overflow-y-auto flex flex-col"
@@ -101,14 +109,16 @@ export const LoginModal: React.FC<LoginModalProps> = ({
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="w-8 h-8 rounded-lg hover:bg-slate-200/60 flex items-center justify-center text-slate-400 hover:text-slate-700 transition-colors cursor-pointer"
-            aria-label="Tutup modal login"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          {!standalone && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="w-8 h-8 rounded-lg hover:bg-slate-200/60 flex items-center justify-center text-slate-400 hover:text-slate-700 transition-colors cursor-pointer"
+              aria-label="Tutup modal login"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
         </div>
 
         {/* Form Body */}

@@ -392,15 +392,45 @@ export function useDocumentHubData({
     } catch {
       // ignore
     }
-    if (!clean || clean === cloudKepalaSekolah) return;
+    if (!clean || clean === cloudKepalaSekolah) {
+      ToastManager.getInstance().show(
+        'Parameter Dokumen Diterapkan',
+        'success',
+        'Pengaturan nomor, tanggal, dan ukuran cetak surat telah diperbarui.'
+      );
+      return;
+    }
     setSyncingKepalaSekolah(true);
+    const toastId = ToastManager.getInstance().show(
+      'Menyimpan Penandatangan ke Cloud Server...',
+      'pending',
+      `Memperbarui nama Kepala Sekolah "${clean}" di Cloud Server`
+    );
     try {
       const res = await PublicPortalClient.saveDocumentSignerKepalaSekolah(clean);
       if (res.success) {
         setCloudKepalaSekolah(res.kepalaSekolah);
+        ToastManager.getInstance().update(
+          toastId,
+          'Penandatangan Tersimpan di Cloud Server!',
+          'success',
+          `Nama Kepala Sekolah (${res.kepalaSekolah}) disinkronkan untuk semua perangkat.`
+        );
+      } else {
+        ToastManager.getInstance().update(
+          toastId,
+          'Parameter Lokal Diterapkan',
+          'info',
+          'Disimpan di perangkat ini; sinkronisasi Cloud Server dilewati.'
+        );
       }
-    } catch {
-      // Tetap tersimpan di localStorage bila fallback offline/tidak diizinkan
+    } catch (err: any) {
+      ToastManager.getInstance().update(
+        toastId,
+        'Gagal Menyimpan ke Cloud Server',
+        'error',
+        err?.message || 'Nama penandatangan baru tersimpan di perangkat ini.'
+      );
     } finally {
       setSyncingKepalaSekolah(false);
     }

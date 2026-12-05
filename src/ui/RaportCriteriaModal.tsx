@@ -30,6 +30,8 @@ import {
   type RaportTpKey,
 } from '../core/utils/raportCriteriaHelpers';
 import { JurusanService } from '../services/JurusanService';
+import { AppleConfirmModal } from './AppleConfirmModal';
+import { CrudLoadingOverlay, TopProgressBar } from './CrudProgressFeedback';
 
 interface RaportCriteriaModalProps {
   isOpen: boolean;
@@ -64,11 +66,13 @@ export const RaportCriteriaModal: React.FC<RaportCriteriaModalProps> = ({
   const [scopeTab, setScopeTab] = useState<'global' | 'jurusan'>('global');
   const [selectedJurusanCode, setSelectedJurusanCode] = useState<string>('');
   const [saving, setSaving] = useState(false);
+  const [pendingConfirm, setPendingConfirm] = useState<'save' | 'reset' | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
     setDraft(normalizeRaportCriteria(client.getRaportCriteria()));
     setScopeTab('global');
+    setPendingConfirm(null);
 
     JurusanService.getInstance()
       .getAll()
@@ -246,7 +250,7 @@ export const RaportCriteriaModal: React.FC<RaportCriteriaModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="bg-white rounded-3xl shadow-2xl border border-slate-200 w-full max-w-5xl max-h-[93vh] flex flex-col overflow-hidden"
+        className="relative bg-white rounded-3xl shadow-2xl border border-slate-200 w-full max-w-5xl max-h-[93vh] flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -272,13 +276,19 @@ export const RaportCriteriaModal: React.FC<RaportCriteriaModalProps> = ({
 
           <button
             type="button"
+            disabled={saving}
             onClick={onClose}
             aria-label="Tutup pengaturan kriteria raport"
-            className="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center cursor-pointer shrink-0"
+            className="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center cursor-pointer shrink-0 disabled:opacity-40"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
+
+        <TopProgressBar
+          active={saving}
+          label="Menyimpan kriteria deskripsi raport ke Cloud Server"
+        />
 
         {/* Scope Tabs & Token Reference */}
         <div className="px-5 py-3 border-b border-slate-200 bg-white flex flex-col lg:flex-row lg:items-center justify-between gap-3 shrink-0">
@@ -519,7 +529,7 @@ export const RaportCriteriaModal: React.FC<RaportCriteriaModalProps> = ({
         <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50/80 flex flex-wrap items-center justify-between gap-3 shrink-0">
           <button
             type="button"
-            onClick={handleResetDefault}
+            onClick={() => setPendingConfirm('reset')}
             disabled={saving}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700 cursor-pointer disabled:opacity-50"
           >
@@ -542,7 +552,7 @@ export const RaportCriteriaModal: React.FC<RaportCriteriaModalProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => void handleSave()}
+              onClick={() => setPendingConfirm('save')}
               disabled={saving}
               className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-xs cursor-pointer disabled:opacity-50"
             >
@@ -551,7 +561,46 @@ export const RaportCriteriaModal: React.FC<RaportCriteriaModalProps> = ({
             </button>
           </div>
         </div>
+
+        <CrudLoadingOverlay
+          visible={saving}
+          title="Menyimpan Kriteria Deskripsi Raport..."
+          subtitle="Perubahan standar deskripsi TP1–TP4 sedang disinkronkan ke Cloud Server."
+        />
       </div>
+
+      <AppleConfirmModal
+        isOpen={Boolean(pendingConfirm)}
+        onClose={() => !saving && setPendingConfirm(null)}
+        onConfirm={() => {
+          if (pendingConfirm === 'reset') {
+            handleResetDefault();
+            setPendingConfirm(null);
+            return;
+          }
+          if (pendingConfirm === 'save') {
+            void handleSave().finally(() => setPendingConfirm(null));
+          }
+        }}
+        title={
+          pendingConfirm === 'reset'
+            ? scopeTab === 'jurusan' && selectedJurusanCode
+              ? `Reset Kustomisasi ${selectedJurusanCode} ke Global?`
+              : 'Reset Kriteria Global ke Standar Sekolah?'
+            : 'Simpan Kriteria Deskripsi Raport ke Cloud Server?'
+        }
+        description={
+          pendingConfirm === 'reset'
+            ? scopeTab === 'jurusan' && selectedJurusanCode
+              ? `Aturan khusus jurusan ${selectedJurusanCode} akan dihapus dari draft dan mengikuti deskripsi global.`
+              : 'Seluruh draft deskripsi TP1–TP4 global akan dikembalikan ke bawaan standar SMK PGRI 2 Ponorogo.'
+            : 'Standar deskripsi TP1–TP4 dan catatan raport akan disimpan ke Cloud Server dan otomatis dipakai saat cetak raport & verifikasi QR.'
+        }
+        sheetName="Konfigurasi_Workspace"
+        confirmText={pendingConfirm === 'reset' ? 'Ya, Reset Draft' : 'Ya, Simpan Kriteria'}
+        variant={pendingConfirm === 'reset' ? 'danger' : 'primary'}
+        loading={saving}
+      />
     </div>
   );
 };

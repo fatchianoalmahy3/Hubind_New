@@ -1,6 +1,7 @@
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import { useMemo, useState } from 'react';
 import { PublicPortalClient } from '../../../core/PublicPortalClient';
+import { ToastManager } from '../../../core/ToastManager';
 import type { MonitoringStageControl } from '../../../core/types/schema';
 import { getTodayWibIsoDate } from '../../../core/utils/dateHelpers';
 import {
@@ -27,6 +28,14 @@ import {
   type WithdrawalSharedDraft,
   type WorkshopStageDraft,
 } from '../types';
+
+export interface PendingMonitoringSaveConfirm {
+  title: string;
+  description: string;
+  confirmText: string;
+  variant: 'primary' | 'success';
+  execute: () => Promise<void>;
+}
 
 export interface UseMonitoringSubmissionHandlersParams {
   isOnline: boolean;
@@ -140,6 +149,9 @@ export function useMonitoringSubmissionHandlers(params: UseMonitoringSubmissionH
   const [savingGradeEdit, setSavingGradeEdit] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [saveReceipt, setSaveReceipt] = useState<MonitoringSaveReceipt | null>(null);
+  const [pendingSaveConfirm, setPendingSaveConfirm] = useState<PendingMonitoringSaveConfirm | null>(
+    null
+  );
 
   const alreadyHasGrade = Boolean(activeStudent?.hasSubmittedGrades);
   const isEditingGrade = Boolean(activeStudentKey && editingGradeByStudent[activeStudentKey]);
@@ -242,6 +254,79 @@ export function useMonitoringSubmissionHandlers(params: UseMonitoringSubmissionH
     updateGradeEditDraftFor(activeStudentKey, activeGradeEditDraft, patch);
   };
 
+  const executeSaveEditedGradesFor = async (
+    stu: any,
+    idx: number,
+    stuKey: string,
+    draftScores: GradeScoresDraft
+  ) => {
+    if (!stu || !stuKey || !selectedDudi) return;
+    setSavingGradeEdit(true);
+    setFormError('');
+    const toastId = ToastManager.getInstance().show(
+      'Menyimpan Perubahan Nilai...',
+      'pending',
+      `${stu.nama} (${selectedDudi.nama}) ke Cloud Server`
+    );
+    try {
+      const stageLabel = getStageValueByNumber(activeStageNum);
+      const res = await PublicPortalClient.updateMonitoringGrades({
+        monitoring_id: stu.submittedGradeSummary?.monitoringId,
+        id_penempatan: stu.idPenempatan || stu.id,
+        nis: stu.nis,
+        nama_siswa: stu.nama,
+        kelas: stu.kelas || '-',
+        jurusan: stu.jurusan || '',
+        dudi_id: selectedDudi.id || '',
+        nama_dudi: selectedDudi.nama,
+        alamat_dudi: selectedDudi.alamat || '',
+        guru_id: selectedPetugasId || '',
+        guru_pembimbing: selectedPetugasNama,
+        tahap_monitoring: stu.submittedGradeSummary?.tahapDiinput || stageLabel,
+        tanggal: getTodayWibIsoDate(),
+        nilai_k3lh: draftScores.nilaiK3lh,
+        nilai_softskill: draftScores.nilaiSoftskill,
+        nilai_kompetensi_teknis: draftScores.nilaiKompetensiTeknis,
+        nilai_alur_bisnis: draftScores.nilaiAlurBisnis,
+      });
+
+      if (res.success) {
+        setDudiStudents((prev) =>
+          prev.map((s, sIdx) =>
+            sIdx === idx
+              ? {
+                  ...s,
+                  hasSubmittedGrades: true,
+                  submittedGradeSummary: res.gradeSummary,
+                }
+              : s
+          )
+        );
+        setEditingGradeByStudent((prev) => ({ ...prev, [stuKey]: false }));
+        if (onSuccess) onSuccess();
+        ToastManager.getInstance().update(
+          toastId,
+          'Perubahan Nilai Tersimpan di Cloud Server',
+          'success',
+          `${stu.nama} · Nilai diperbarui`
+        );
+      } else {
+        const msg = res.message || 'Gagal menyimpan perubahan nilai ke Cloud Server.';
+        ToastManager.getInstance().update(toastId, 'Gagal Menyimpan Nilai', 'error', msg);
+        reportValidationError(msg);
+      }
+    } catch (e: any) {
+      const msg = e?.message || 'Gagal memperbarui nilai ke Cloud Server.';
+      if (msg.includes('kemungkinan sudah') && onSuccess) {
+        onSuccess();
+      }
+      ToastManager.getInstance().update(toastId, 'Gagal Menyimpan Nilai', 'error', msg);
+      reportValidationError(msg);
+    } finally {
+      setSavingGradeEdit(false);
+    }
+  };
+
   const handleSaveEditedGradesFor = async (
     stu: any,
     idx: number,
@@ -282,56 +367,19 @@ export function useMonitoringSubmissionHandlers(params: UseMonitoringSubmissionH
       );
       return;
     }
-    setSavingGradeEdit(true);
-    setFormError('');
-    try {
-      const stageLabel = getStageValueByNumber(activeStageNum);
-      const res = await PublicPortalClient.updateMonitoringGrades({
-        monitoring_id: stu.submittedGradeSummary?.monitoringId,
-        id_penempatan: stu.idPenempatan || stu.id,
-        nis: stu.nis,
-        nama_siswa: stu.nama,
-        kelas: stu.kelas || '-',
-        jurusan: stu.jurusan || '',
-        dudi_id: selectedDudi.id || '',
-        nama_dudi: selectedDudi.nama,
-        alamat_dudi: selectedDudi.alamat || '',
-        guru_id: selectedPetugasId || '',
-        guru_pembimbing: selectedPetugasNama,
-        tahap_monitoring: stu.submittedGradeSummary?.tahapDiinput || stageLabel,
-        tanggal: getTodayWibIsoDate(),
-        nilai_k3lh: draftScores.nilaiK3lh,
-        nilai_softskill: draftScores.nilaiSoftskill,
-        nilai_kompetensi_teknis: draftScores.nilaiKompetensiTeknis,
-        nilai_alur_bisnis: draftScores.nilaiAlurBisnis,
-      });
-
-      if (res.success) {
-        setDudiStudents((prev) =>
-          prev.map((s, sIdx) =>
-            sIdx === idx
-              ? {
-                  ...s,
-                  hasSubmittedGrades: true,
-                  submittedGradeSummary: res.gradeSummary,
-                }
-              : s
-          )
-        );
-        setEditingGradeByStudent((prev) => ({ ...prev, [stuKey]: false }));
-        if (onSuccess) onSuccess();
-      } else {
-        reportValidationError(res.message || 'Gagal menyimpan perubahan nilai ke Cloud Server.');
-      }
-    } catch (e: any) {
-      const msg = e?.message || 'Gagal memperbarui nilai ke Cloud Server.';
-      if (msg.includes('kemungkinan sudah') && onSuccess) {
-        onSuccess();
-      }
-      reportValidationError(msg);
-    } finally {
-      setSavingGradeEdit(false);
-    }
+    const avg = calculateEqualWeightedAverage(
+      draftScores.nilaiK3lh,
+      draftScores.nilaiSoftskill,
+      draftScores.nilaiKompetensiTeknis,
+      draftScores.nilaiAlurBisnis
+    );
+    setPendingSaveConfirm({
+      title: 'Konfirmasi Simpan Perubahan Nilai?',
+      description: `Perubahan 4 komponen nilai PKL untuk ${stu.nama} (rata-rata ${avg}) di ${selectedDudi.nama} akan disimpan ke Cloud Server.`,
+      confirmText: 'Ya, Simpan Nilai',
+      variant: 'primary',
+      execute: () => executeSaveEditedGradesFor(stu, idx, stuKey, draftScores),
+    });
   };
 
   const handleSaveEditedGrades = async () => {
@@ -340,91 +388,35 @@ export function useMonitoringSubmissionHandlers(params: UseMonitoringSubmissionH
     }
   };
 
-  const handleSaveDeliveryValidation = async () => {
+  const executeDeliveryValidation = async (validated: {
+    cleanPemimpin: string;
+    cleanPic: string;
+    cleanTelp: string;
+    hariKerjaStr: string;
+    jamKerjaStr: string;
+    stageLabel: string;
+    todayWib: string;
+    requireStudentSignature: boolean;
+    selectedStudentsWithKey: Array<{ stu: any; key: string }>;
+  }) => {
     if (!selectedDudi) return;
-    setFormError('');
-
-    if (!isStageGlobalUnlocked) {
-      reportValidationError(
-        stageControl.lockedReason
-          ? `Tahap 1 sedang dikunci oleh SuperAdmin (${stageControl.lockedReason}).`
-          : 'Tahap 1 sedang dikunci oleh SuperAdmin dan hanya dapat dilihat (Read-Only).'
-      );
-      return;
-    }
-
-    if (!isStageLetterIssued) {
-      reportValidationError(
-        `Surat ${getStageValueByNumber(1)} untuk DUDI "${selectedDudi?.nama || 'ini'}" belum diterbitkan Admin Hubin di Pusat Dokumen.`
-      );
-      return;
-    }
-
-    const cleanPemimpin = dudiPemimpin.trim();
-    const cleanPic = dudiPic.trim();
-    const cleanTelp = dudiTelp.trim();
-    if (
-      !cleanPemimpin ||
-      cleanPemimpin === '-' ||
-      !cleanPic ||
-      cleanPic === '-' ||
-      cleanTelp.replace(/\D/g, '').length < 7
-    ) {
-      reportValidationError(
-        'Nama Pemimpin DUDI, Nama PIC / Pembimbing DUDI, dan No. Telp / WhatsApp DUDI (min. 7 digit) wajib dilengkapi.'
-      );
-      return;
-    }
-
-    if (!dudiHariMulai || !dudiHariSelesai || !dudiJamMulai || !dudiJamSelesai) {
-      reportValidationError(
-        'Jadwal Hari Kerja dan Jam Kerja DUDI (Rentang) wajib dilengkapi saat Pengantaran.'
-      );
-      return;
-    }
-
-    if (!deliveryContactConfirmed) {
-      reportValidationError(
-        'Harap centang konfirmasi bahwa data Petugas DUDI & Jadwal Kerja di atas sudah benar.'
-      );
-      return;
-    }
-
-    const selectedStudentsWithKey = dudiStudents
-      .map((stu, idx) => ({ stu, key: getStudentKey(stu, idx) }))
-      .filter(({ key }) => deliverySelectedKeys.includes(key));
-
-    if (selectedStudentsWithKey.length === 0) {
-      reportValidationError('Pilih minimal 1 siswa yang diantar pada DUDI ini.');
-      return;
-    }
-
-    const requireStudentSignature = stageControl.requireStudentSignature === true;
-    if (requireStudentSignature) {
-      const missingTtdStudent = selectedStudentsWithKey.find(
-        ({ key }) => !deliveryTtdByKey[key] || !deliveryTtdByKey[key].startsWith('svgpath:')
-      );
-      if (missingTtdStudent) {
-        reportValidationError(
-          `Tanda Tangan Siswa (${missingTtdStudent.stu.nama}) wajib diisi sebagai bukti pengantaran.`
-        );
-        return;
-      }
-    }
-
-    if (!isOnline) {
-      reportValidationError(
-        'Koneksi internet terputus. Data pengantaran belum tersimpan di server. Hubungkan internet lalu kirim ulang.'
-      );
-      return;
-    }
-
-    const hariKerjaStr = formatRangePair(dudiHariMulai, dudiHariSelesai);
-    const jamKerjaStr = formatRangePair(dudiJamMulai, dudiJamSelesai);
-    const stageLabel = getStageValueByNumber(1);
-    const todayWib = getTodayWibIsoDate();
-
+    const {
+      cleanPemimpin,
+      cleanPic,
+      cleanTelp,
+      hariKerjaStr,
+      jamKerjaStr,
+      stageLabel,
+      todayWib,
+      requireStudentSignature,
+      selectedStudentsWithKey,
+    } = validated;
     setSubmitting(true);
+    const toastId = ToastManager.getInstance().show(
+      'Menyimpan Pengantaran PKL...',
+      'pending',
+      `${selectedStudentsWithKey.length} siswa (${selectedDudi.nama}) ke Cloud Server`
+    );
     try {
       const res = await PublicPortalClient.submitDeliveryValidation({
         dudi_id: selectedDudi.id || '',
@@ -535,6 +527,13 @@ export function useMonitoringSubmissionHandlers(params: UseMonitoringSubmissionH
 
         if (onSuccess) onSuccess();
 
+        ToastManager.getInstance().update(
+          toastId,
+          'Pengantaran Tersimpan di Cloud Server',
+          'success',
+          `${selectedStudentsWithKey.length} siswa di ${selectedDudi.nama} terverifikasi.`
+        );
+
         const firstRes = res.results?.[0];
         const firstStudentPolicy =
           dudiStudents[0]?.stagePolicy ||
@@ -576,227 +575,147 @@ export function useMonitoringSubmissionHandlers(params: UseMonitoringSubmissionH
             : undefined,
         });
       } else {
-        reportValidationError(res.message || 'Gagal menyimpan validasi pengantaran ke Cloud Server.');
+        const msg = res.message || 'Gagal menyimpan validasi pengantaran ke Cloud Server.';
+        ToastManager.getInstance().update(toastId, 'Gagal Menyimpan Pengantaran', 'error', msg);
+        reportValidationError(msg);
       }
     } catch (e: any) {
       const msg = e?.message || 'Periksa koneksi internet dan layanan Cloud Server.';
       if (msg.includes('kemungkinan sudah') && onSuccess) {
         onSuccess();
       }
+      ToastManager.getInstance().update(toastId, 'Gagal Menyimpan Pengantaran', 'error', msg);
       reportValidationError(msg);
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleSaveBatchSupervision = async (options?: { allowPartialUnchecked?: boolean }) => {
+  const handleSaveDeliveryValidation = async () => {
     if (!selectedDudi) return;
     setFormError('');
 
     if (!isStageGlobalUnlocked) {
       reportValidationError(
         stageControl.lockedReason
-          ? `Tahap ${activeStageNum} sedang dikunci oleh SuperAdmin (${stageControl.lockedReason}).`
-          : `Tahap ${activeStageNum} sedang dikunci oleh SuperAdmin dan hanya dapat dilihat (Read-Only).`
+          ? `Tahap 1 sedang dikunci oleh SuperAdmin (${stageControl.lockedReason}).`
+          : 'Tahap 1 sedang dikunci oleh SuperAdmin dan hanya dapat dilihat (Read-Only).'
       );
       return;
     }
 
     if (!isStageLetterIssued) {
       reportValidationError(
-        `Surat ${getStageValueByNumber(activeStageNum)} untuk DUDI "${selectedDudi?.nama || 'ini'}" belum diterbitkan Admin Hubin di Pusat Dokumen.`
+        `Surat ${getStageValueByNumber(1)} untuk DUDI "${selectedDudi?.nama || 'ini'}" belum diterbitkan Admin Hubin di Pusat Dokumen.`
       );
       return;
     }
 
-    if (isDudiContactIncomplete(dudiPemimpin, dudiPic, dudiTelp)) {
-      openIncompleteDudiContactPopup();
+    const cleanPemimpin = dudiPemimpin.trim();
+    const cleanPic = dudiPic.trim();
+    const cleanTelp = dudiTelp.trim();
+    if (
+      !cleanPemimpin ||
+      cleanPemimpin === '-' ||
+      !cleanPic ||
+      cleanPic === '-' ||
+      cleanTelp.replace(/\D/g, '').length < 7
+    ) {
+      reportValidationError(
+        'Nama Pemimpin DUDI, Nama PIC / Pembimbing DUDI, dan No. Telp / WhatsApp DUDI (min. 7 digit) wajib dilengkapi.'
+      );
       return;
     }
 
-    const isWithdrawalStage = activeStageNum === 8;
-    let filledKompetensi: string[] = [];
-
-    // Validate Blok 1 (1x Per DUDI)
-    if (isWithdrawalStage) {
-      if (!withdrawalDraft.serahTerimaConfirmed) {
-        reportValidationError(
-          'Harap centang konfirmasi serah terima & penarikan siswa dengan pihak DUDI.'
-        );
-        return;
-      }
-      if (!withdrawalDraft.rekomendasiKemitraan) {
-        reportValidationError(
-          'Harap pilih status Rekomendasi Kemitraan DUDI untuk angkatan berikutnya.'
-        );
-        return;
-      }
-    } else {
-      filledKompetensi = activeWorkshopDraft.kompetensiList
-        .map((k) => k.trim())
-        .filter(Boolean);
-      if (filledKompetensi.length < 2) {
-        reportValidationError(
-          'Harap isikan minimal 2 baris Kompetensi yang didapat pada bagian Bengkel DUDI.'
-        );
-        return;
-      }
-
-      const kb = activeWorkshopDraft.kondisiBengkel;
-      if (!kb.volumePekerjaan || !kb.relevansiPekerjaan || !kb.kenyamanan || !kb.kelayakan) {
-        reportValidationError(
-          'Harap lengkapi seluruh pilihan Kondisi & Kelayakan Bengkel terlebih dahulu.'
-        );
-        return;
-      }
+    if (!dudiHariMulai || !dudiHariSelesai || !dudiJamMulai || !dudiJamSelesai) {
+      reportValidationError(
+        'Jadwal Hari Kerja dan Jam Kerja DUDI (Rentang) wajib dilengkapi saat Pengantaran.'
+      );
+      return;
     }
 
-    const stageLabel = getStageValueByNumber(activeStageNum);
+    if (!deliveryContactConfirmed) {
+      reportValidationError(
+        'Harap centang konfirmasi bahwa data Petugas DUDI & Jadwal Kerja di atas sudah benar.'
+      );
+      return;
+    }
+
+    const selectedStudentsWithKey = dudiStudents
+      .map((stu, idx) => ({ stu, key: getStudentKey(stu, idx) }))
+      .filter(({ key }) => deliverySelectedKeys.includes(key));
+
+    if (selectedStudentsWithKey.length === 0) {
+      reportValidationError('Pilih minimal 1 siswa yang diantar pada DUDI ini.');
+      return;
+    }
+
     const requireStudentSignature = stageControl.requireStudentSignature === true;
-
-    const getMissingLabels = (stu: any, stuKey: string): string[] => {
-      const stuDraft: StudentStageDraft =
-        draftsByKey[`${stuKey}::${activeStageNum}`] || DEFAULT_DRAFT;
-      const stuPol: ResolvedMonitoringStagePolicy =
-        stu.stagePolicy || resolveMonitoringStagePolicy(stageControl, stu.jurusan);
-      const missing: string[] = [];
-
-      if (
-        requireStudentSignature &&
-        (!stuDraft.ttdSiswa || !stuDraft.ttdSiswa.startsWith('svgpath:'))
-      ) {
-        missing.push('Tanda Tangan Siswa');
-      }
-
-      if (isWithdrawalStage) {
-        if (!stuDraft.jurnalStatus || !stuDraft.sertifikatStatus) {
-          missing.push('Kelengkapan Berkas Akhir');
-        }
-        if (!stu.hasSubmittedGrades) {
-          const scores = [
-            stuDraft.nilaiK3lh,
-            stuDraft.nilaiSoftskill,
-            stuDraft.nilaiKompetensiTeknis,
-            stuDraft.nilaiAlurBisnis,
-          ];
-          if (scores.some((s) => !Number.isFinite(s) || s < 1 || s > 100)) {
-            missing.push('Nilai Final PKL (1–100)');
-          }
-        }
-        return missing;
-      }
-
-      if (!stuDraft.bukuLaporan) {
-        missing.push('Buku Laporan');
-      }
-      if (!stuDraft.aktivitasDp || !stuDraft.aktivitasMt || !stuDraft.aktivitasKrt) {
-        missing.push('Aktivitas & Sikap');
-      }
-      const stuHasGrade = Boolean(stu.hasSubmittedGrades);
-      const stuCanGrade = !stuHasGrade && activeStageNum >= stuPol.gradeStage;
-      if (
-        activeStageNum === stuPol.gradeStage &&
-        !stuHasGrade &&
-        stuDraft.nilaiPklMuncul === null
-      ) {
-        missing.push('Status Nilai PKL');
-      } else if (stuCanGrade && stuDraft.nilaiPklMuncul === true) {
-        const scores = [
-          stuDraft.nilaiK3lh,
-          stuDraft.nilaiSoftskill,
-          stuDraft.nilaiKompetensiTeknis,
-          stuDraft.nilaiAlurBisnis,
-        ];
-        if (scores.some((s) => !Number.isFinite(s) || s < 1 || s > 100)) {
-          missing.push('Nilai PKL (1–100)');
-        }
-      }
-      return missing;
-    };
-
-    const selectedBatchItems = editableBatchStudentsWithKey.filter(({ stuKey }) =>
-      batchSelectedKeys.includes(stuKey)
-    );
-    const incompleteCheckedItems: IncompleteBatchStudentItem[] = [];
-    let readyCheckedCount = 0;
-
-    for (const { stu, stuKey } of selectedBatchItems) {
-      const missingLabels = getMissingLabels(stu, stuKey);
-      if (missingLabels.length > 0) {
-        incompleteCheckedItems.push({
-          stuKey,
-          nama: stu.nama,
-          nis: stu.nis,
-          kelas: stu.kelas || '-',
-          missingLabels,
-          isUncheckedPending: false,
-        });
-      } else {
-        readyCheckedCount++;
-      }
-    }
-
-    const uncheckedPendingItems: IncompleteBatchStudentItem[] = [];
-    for (const { stu, stuKey } of editableBatchStudentsWithKey) {
-      if (batchSelectedKeys.includes(stuKey)) continue;
-      const comp: number[] = Array.isArray(stu.completedStages) ? stu.completedStages : [];
-      if (comp.includes(activeStageNum)) continue;
-      const missingLabels = getMissingLabels(stu, stuKey);
-      uncheckedPendingItems.push({
-        stuKey,
-        nama: stu.nama,
-        nis: stu.nis,
-        kelas: stu.kelas || '-',
-        missingLabels: missingLabels.length > 0 ? missingLabels : ['Belum dipilih & diisi'],
-        isUncheckedPending: true,
-      });
-    }
-
-    if (incompleteCheckedItems.length > 0) {
-      setPendingBatchValidationPopup({
-        stageNum: activeStageNum,
-        stageLabel,
-        hasIncompleteChecked: true,
-        items: [...incompleteCheckedItems, ...uncheckedPendingItems],
-        readyCount: readyCheckedCount,
-      });
-      return;
-    }
-
-    if (selectedBatchItems.length === 0) {
-      if (uncheckedPendingItems.length > 0) {
-        setPendingBatchValidationPopup({
-          stageNum: activeStageNum,
-          stageLabel,
-          hasIncompleteChecked: false,
-          items: uncheckedPendingItems,
-          readyCount: 0,
-        });
+    if (requireStudentSignature) {
+      const missingTtdStudent = selectedStudentsWithKey.find(
+        ({ key }) => !deliveryTtdByKey[key] || !deliveryTtdByKey[key].startsWith('svgpath:')
+      );
+      if (missingTtdStudent) {
+        reportValidationError(
+          `Tanda Tangan Siswa (${missingTtdStudent.stu.nama}) wajib diisi sebagai bukti pengantaran.`
+        );
         return;
       }
-      reportValidationError('Pilih minimal 1 siswa yang akan disimpan untuk tahap monitoring ini.');
-      return;
-    }
-
-    if (!options?.allowPartialUnchecked && uncheckedPendingItems.length > 0) {
-      setPendingBatchValidationPopup({
-        stageNum: activeStageNum,
-        stageLabel,
-        hasIncompleteChecked: false,
-        items: uncheckedPendingItems,
-        readyCount: readyCheckedCount,
-      });
-      return;
     }
 
     if (!isOnline) {
       reportValidationError(
-        'Koneksi internet terputus. Data monitoring belum tersimpan di server. Hubungkan internet lalu tekan Simpan lagi.'
+        'Koneksi internet terputus. Data pengantaran belum tersimpan di server. Hubungkan internet lalu kirim ulang.'
       );
       return;
     }
 
+    const hariKerjaStr = formatRangePair(dudiHariMulai, dudiHariSelesai);
+    const jamKerjaStr = formatRangePair(dudiJamMulai, dudiJamSelesai);
+    const stageLabel = getStageValueByNumber(1);
+    const todayWib = getTodayWibIsoDate();
+
+    setPendingSaveConfirm({
+      title: `Konfirmasi Simpan Pengantaran (${selectedStudentsWithKey.length} Siswa)?`,
+      description: `Validasi pengantaran ${selectedStudentsWithKey.length} siswa dan kontak resmi ${selectedDudi.nama} (Pemimpin: ${cleanPemimpin}, PIC: ${cleanPic}) akan disimpan ke Cloud Server.`,
+      confirmText: 'Ya, Simpan Pengantaran',
+      variant: 'success',
+      execute: () =>
+        executeDeliveryValidation({
+          cleanPemimpin,
+          cleanPic,
+          cleanTelp,
+          hariKerjaStr,
+          jamKerjaStr,
+          stageLabel,
+          todayWib,
+          requireStudentSignature,
+          selectedStudentsWithKey,
+        }),
+    });
+  };
+
+  const executeBatchSupervision = async (validated: {
+    stageLabel: string;
+    isWithdrawalStage: boolean;
+    filledKompetensi: string[];
+    requireStudentSignature: boolean;
+    selectedBatchItems: Array<{ stu: any; idx: number; stuKey: string }>;
+  }) => {
+    if (!selectedDudi) return;
+    const {
+      stageLabel,
+      isWithdrawalStage,
+      filledKompetensi,
+      requireStudentSignature,
+      selectedBatchItems,
+    } = validated;
     setSubmitting(true);
+    const toastId = ToastManager.getInstance().show(
+      isWithdrawalStage ? 'Menyimpan Penarikan PKL...' : `Menyimpan ${stageLabel}...`,
+      'pending',
+      `${selectedBatchItems.length} siswa (${selectedDudi.nama}) ke Cloud Server`
+    );
     try {
       const shouldSendDudiContact = showDudiContactEditor;
       const hariKerjaStr = formatRangePair(dudiHariMulai, dudiHariSelesai);
@@ -1017,6 +936,15 @@ export function useMonitoringSubmissionHandlers(params: UseMonitoringSubmissionH
 
         if (onSuccess) onSuccess();
 
+        ToastManager.getInstance().update(
+          toastId,
+          isWithdrawalStage
+            ? 'Penarikan PKL Tersimpan di Cloud Server'
+            : `${stageLabel} Tersimpan di Cloud Server`,
+          'success',
+          `${selectedBatchItems.length} siswa di ${selectedDudi.nama} terverifikasi.`
+        );
+
         const nextStageCandidate = dudiStagePolicy.enabledStages.find((n) => n > activeStageNum);
         const canContinueNextStage =
           nextStageCandidate !== undefined &&
@@ -1062,17 +990,247 @@ export function useMonitoringSubmissionHandlers(params: UseMonitoringSubmissionH
             : undefined,
         });
       } else {
-        reportValidationError(res.message || 'Gagal menyimpan data batch ke Cloud Server.');
+        const msg = res.message || 'Gagal menyimpan data batch ke Cloud Server.';
+        ToastManager.getInstance().update(toastId, 'Gagal Menyimpan Monitoring', 'error', msg);
+        reportValidationError(msg);
       }
     } catch (e: any) {
       const msg = e?.message || 'Periksa koneksi internet dan layanan Cloud Server.';
       if (msg.includes('kemungkinan sudah') && onSuccess) {
         onSuccess();
       }
+      ToastManager.getInstance().update(toastId, 'Gagal Menyimpan Monitoring', 'error', msg);
       reportValidationError(msg);
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleSaveBatchSupervision = async (options?: { allowPartialUnchecked?: boolean }) => {
+    if (!selectedDudi) return;
+    setFormError('');
+
+    if (!isStageGlobalUnlocked) {
+      reportValidationError(
+        stageControl.lockedReason
+          ? `Tahap ${activeStageNum} sedang dikunci oleh SuperAdmin (${stageControl.lockedReason}).`
+          : `Tahap ${activeStageNum} sedang dikunci oleh SuperAdmin dan hanya dapat dilihat (Read-Only).`
+      );
+      return;
+    }
+
+    if (!isStageLetterIssued) {
+      reportValidationError(
+        `Surat ${getStageValueByNumber(activeStageNum)} untuk DUDI "${selectedDudi?.nama || 'ini'}" belum diterbitkan Admin Hubin di Pusat Dokumen.`
+      );
+      return;
+    }
+
+    if (isDudiContactIncomplete(dudiPemimpin, dudiPic, dudiTelp)) {
+      openIncompleteDudiContactPopup();
+      return;
+    }
+
+    const isWithdrawalStage = activeStageNum === 8;
+    let filledKompetensi: string[] = [];
+
+    // Validate Blok 1 (1x Per DUDI)
+    if (isWithdrawalStage) {
+      if (!withdrawalDraft.serahTerimaConfirmed) {
+        reportValidationError(
+          'Harap centang konfirmasi serah terima & penarikan siswa dengan pihak DUDI.'
+        );
+        return;
+      }
+      if (!withdrawalDraft.rekomendasiKemitraan) {
+        reportValidationError(
+          'Harap pilih status Rekomendasi Kemitraan DUDI untuk angkatan berikutnya.'
+        );
+        return;
+      }
+    } else {
+      filledKompetensi = activeWorkshopDraft.kompetensiList
+        .map((k) => k.trim())
+        .filter(Boolean);
+      if (filledKompetensi.length < 2) {
+        reportValidationError(
+          'Harap isikan minimal 2 baris Kompetensi yang didapat pada bagian Bengkel DUDI.'
+        );
+        return;
+      }
+
+      const kb = activeWorkshopDraft.kondisiBengkel;
+      if (!kb.volumePekerjaan || !kb.relevansiPekerjaan || !kb.kenyamanan || !kb.kelayakan) {
+        reportValidationError(
+          'Harap lengkapi seluruh pilihan Kondisi & Kelayakan Bengkel terlebih dahulu.'
+        );
+        return;
+      }
+    }
+
+    const stageLabel = getStageValueByNumber(activeStageNum);
+    const requireStudentSignature = stageControl.requireStudentSignature === true;
+
+    const getMissingLabels = (stu: any, stuKey: string): string[] => {
+      const stuDraft: StudentStageDraft =
+        draftsByKey[`${stuKey}::${activeStageNum}`] || DEFAULT_DRAFT;
+      const stuPol: ResolvedMonitoringStagePolicy =
+        stu.stagePolicy || resolveMonitoringStagePolicy(stageControl, stu.jurusan);
+      const missing: string[] = [];
+
+      if (
+        requireStudentSignature &&
+        (!stuDraft.ttdSiswa || !stuDraft.ttdSiswa.startsWith('svgpath:'))
+      ) {
+        missing.push('Tanda Tangan Siswa');
+      }
+
+      if (isWithdrawalStage) {
+        if (!stuDraft.jurnalStatus || !stuDraft.sertifikatStatus) {
+          missing.push('Kelengkapan Berkas Akhir');
+        }
+        if (!stu.hasSubmittedGrades) {
+          const scores = [
+            stuDraft.nilaiK3lh,
+            stuDraft.nilaiSoftskill,
+            stuDraft.nilaiKompetensiTeknis,
+            stuDraft.nilaiAlurBisnis,
+          ];
+          if (scores.some((s) => !Number.isFinite(s) || s < 1 || s > 100)) {
+            missing.push('Nilai Final PKL (1–100)');
+          }
+        }
+        return missing;
+      }
+
+      if (!stuDraft.bukuLaporan) {
+        missing.push('Buku Laporan');
+      }
+      if (!stuDraft.aktivitasDp || !stuDraft.aktivitasMt || !stuDraft.aktivitasKrt) {
+        missing.push('Aktivitas & Sikap');
+      }
+      const stuHasGrade = Boolean(stu.hasSubmittedGrades);
+      const stuCanGrade = !stuHasGrade && activeStageNum >= stuPol.gradeStage;
+      if (
+        activeStageNum === stuPol.gradeStage &&
+        !stuHasGrade &&
+        stuDraft.nilaiPklMuncul === null
+      ) {
+        missing.push('Status Nilai PKL');
+      } else if (stuCanGrade && stuDraft.nilaiPklMuncul === true) {
+        const scores = [
+          stuDraft.nilaiK3lh,
+          stuDraft.nilaiSoftskill,
+          stuDraft.nilaiKompetensiTeknis,
+          stuDraft.nilaiAlurBisnis,
+        ];
+        if (scores.some((s) => !Number.isFinite(s) || s < 1 || s > 100)) {
+          missing.push('Nilai PKL (1–100)');
+        }
+      }
+      return missing;
+    };
+
+    const selectedBatchItems = editableBatchStudentsWithKey.filter(({ stuKey }) =>
+      batchSelectedKeys.includes(stuKey)
+    );
+    const incompleteCheckedItems: IncompleteBatchStudentItem[] = [];
+    let readyCheckedCount = 0;
+
+    for (const { stu, stuKey } of selectedBatchItems) {
+      const missingLabels = getMissingLabels(stu, stuKey);
+      if (missingLabels.length > 0) {
+        incompleteCheckedItems.push({
+          stuKey,
+          nama: stu.nama,
+          nis: stu.nis,
+          kelas: stu.kelas || '-',
+          missingLabels,
+          isUncheckedPending: false,
+        });
+      } else {
+        readyCheckedCount++;
+      }
+    }
+
+    const uncheckedPendingItems: IncompleteBatchStudentItem[] = [];
+    for (const { stu, stuKey } of editableBatchStudentsWithKey) {
+      if (batchSelectedKeys.includes(stuKey)) continue;
+      const comp: number[] = Array.isArray(stu.completedStages) ? stu.completedStages : [];
+      if (comp.includes(activeStageNum)) continue;
+      const missingLabels = getMissingLabels(stu, stuKey);
+      uncheckedPendingItems.push({
+        stuKey,
+        nama: stu.nama,
+        nis: stu.nis,
+        kelas: stu.kelas || '-',
+        missingLabels: missingLabels.length > 0 ? missingLabels : ['Belum dipilih & diisi'],
+        isUncheckedPending: true,
+      });
+    }
+
+    if (incompleteCheckedItems.length > 0) {
+      setPendingBatchValidationPopup({
+        stageNum: activeStageNum,
+        stageLabel,
+        hasIncompleteChecked: true,
+        items: [...incompleteCheckedItems, ...uncheckedPendingItems],
+        readyCount: readyCheckedCount,
+      });
+      return;
+    }
+
+    if (selectedBatchItems.length === 0) {
+      if (uncheckedPendingItems.length > 0) {
+        setPendingBatchValidationPopup({
+          stageNum: activeStageNum,
+          stageLabel,
+          hasIncompleteChecked: false,
+          items: uncheckedPendingItems,
+          readyCount: 0,
+        });
+        return;
+      }
+      reportValidationError('Pilih minimal 1 siswa yang akan disimpan untuk tahap monitoring ini.');
+      return;
+    }
+
+    if (!options?.allowPartialUnchecked && uncheckedPendingItems.length > 0) {
+      setPendingBatchValidationPopup({
+        stageNum: activeStageNum,
+        stageLabel,
+        hasIncompleteChecked: false,
+        items: uncheckedPendingItems,
+        readyCount: readyCheckedCount,
+      });
+      return;
+    }
+
+    if (!isOnline) {
+      reportValidationError(
+        'Koneksi internet terputus. Data monitoring belum tersimpan di server. Hubungkan internet lalu tekan Simpan lagi.'
+      );
+      return;
+    }
+
+    setPendingSaveConfirm({
+      title: isWithdrawalStage
+        ? `Konfirmasi Simpan Penarikan (${selectedBatchItems.length} Siswa)?`
+        : `Konfirmasi Simpan ${stageLabel} (${selectedBatchItems.length} Siswa)?`,
+      description: isWithdrawalStage
+        ? `Data penarikan, kelengkapan berkas, dan status Selesai PKL untuk ${selectedBatchItems.length} siswa di ${selectedDudi.nama} akan disimpan ke Cloud Server.`
+        : `Data absensi, sikap, catatan monitoring, kondisi bengkel, serta nilai (bila diisi) untuk ${selectedBatchItems.length} siswa di ${selectedDudi.nama} akan disimpan ke Cloud Server.`,
+      confirmText: isWithdrawalStage ? 'Ya, Simpan Penarikan' : 'Ya, Simpan Monitoring',
+      variant: 'success',
+      execute: () =>
+        executeBatchSupervision({
+          stageLabel,
+          isWithdrawalStage,
+          filledKompetensi,
+          requireStudentSignature,
+          selectedBatchItems,
+        }),
+    });
   };
 
   const handleSaveSupervision = async () => {
@@ -1118,6 +1276,21 @@ export function useMonitoringSubmissionHandlers(params: UseMonitoringSubmissionH
     }
   };
 
+  const confirmPendingSave = async () => {
+    if (!pendingSaveConfirm || submitting || savingGradeEdit) return;
+    const exec = pendingSaveConfirm.execute;
+    try {
+      await exec();
+    } finally {
+      setPendingSaveConfirm(null);
+    }
+  };
+
+  const cancelPendingSave = () => {
+    if (submitting || savingGradeEdit) return;
+    setPendingSaveConfirm(null);
+  };
+
   return {
     editingGradeByStudent,
     setEditingGradeByStudent,
@@ -1127,6 +1300,8 @@ export function useMonitoringSubmissionHandlers(params: UseMonitoringSubmissionH
     submitting,
     saveReceipt,
     setSaveReceipt,
+    pendingSaveConfirm,
+    setPendingSaveConfirm,
     alreadyHasGrade,
     isEditingGrade,
     canInputGradeThisStage,
@@ -1145,6 +1320,8 @@ export function useMonitoringSubmissionHandlers(params: UseMonitoringSubmissionH
     handleSaveEditedGrades,
     handleSaveEditedGradesFor,
     handleSaveSupervision,
+    confirmPendingSave,
+    cancelPendingSave,
     proceedSavePartialFromPopup,
     handleContinueAfterSave,
   };

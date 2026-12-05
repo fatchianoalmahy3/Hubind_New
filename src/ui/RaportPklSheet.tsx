@@ -122,30 +122,29 @@ export const RaportPklSheet: React.FC<RaportPklSheetProps> = ({
   );
 
   return (
-    <table className="hubin-doc-shell font-serif text-black text-[10.5pt] leading-[1.32]">
+    <table className="hubin-doc-shell font-serif text-black text-[12pt] leading-[1.26]">
       <tbody>
         <tr>
           <td>
-            <div className="space-y-3">
+            <div className="space-y-2">
               {/* Top repeating banner matching official Raport PDF (red text) */}
-              <div className="text-[7.5pt] text-red-700 tracking-wide overflow-hidden whitespace-nowrap border-b border-red-300 pb-0.5 select-none">
+              <div className="text-[7.5pt] text-red-700 tracking-wide overflow-hidden whitespace-nowrap select-none">
                 SMK PGRI 2 Ponorogo · SMK PGRI 2 Ponorogo · SMK PGRI 2 Ponorogo · SMK PGRI 2 Ponorogo · SMK PGRI 2 Ponorogo · SMK PGRI 2 Ponorogo
               </div>
 
         {/* Title Header */}
-        <div className="text-center leading-tight pt-0.5 pb-1">
-          <div className="text-[12pt] font-bold uppercase tracking-[0.08em]">RAPORT</div>
-          <div className="text-[13pt] font-bold uppercase tracking-wide">
+        <div className="text-center leading-tight pt-0.5 pb-1 text-[12pt]">
+          <div className="font-bold uppercase tracking-wide">
             SMK PGRI 2 PONOROGO
           </div>
-          <div className="text-[11pt] font-bold mt-0.5">Tahun Ajaran {activeYear}</div>
+          <div className="font-bold mt-0.5">Tahun Ajaran {activeYear}</div>
         </div>
 
         {/* Student & Placement Identity Rows */}
-        <table className="w-full text-[10pt] border-collapse leading-[1.35]">
+        <table className="w-full text-[12pt] border-collapse leading-[1.28]">
           <tbody>
             <tr>
-              <td className="w-40 py-[1px] align-top">Nama Peserta Didik</td>
+              <td className="w-44 py-[1px] align-top">Nama Peserta Didik</td>
               <td className="w-4 py-[1px] align-top">:</td>
               <td className="py-[1px] font-bold uppercase">{namaSiswa || '-'}</td>
             </tr>
@@ -195,7 +194,7 @@ export const RaportPklSheet: React.FC<RaportPklSheetProps> = ({
         </table>
 
         {/* 3-Column Grade & Competency Description Table with Faint Centered School Crest Watermark */}
-        <div className="relative mt-2">
+        <div className="relative mt-1.5">
           <div
             aria-hidden="true"
             className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-[0.09] z-0"
@@ -211,16 +210,16 @@ export const RaportPklSheet: React.FC<RaportPklSheetProps> = ({
             />
           </div>
 
-          <table className="relative z-10 w-full border-collapse border border-black text-[9.5pt] leading-[1.35]">
+          <table className="relative z-10 w-full border-collapse border border-black text-[12pt] leading-[1.24]">
             <thead>
               <tr className="bg-slate-100/90">
-                <th className="border border-black px-2 py-1.5 text-center font-bold w-[31%]">
+                <th className="border border-black px-2 py-1 text-center font-bold w-[29%]">
                   Tujuan Pembelajaran
                 </th>
-                <th className="border border-black px-2 py-1.5 text-center font-bold w-[8%]">
+                <th className="border border-black px-2 py-1 text-center font-bold w-[9%]">
                   Skor
                 </th>
-                <th className="border border-black px-2 py-1.5 text-center font-bold w-[61%]">
+                <th className="border border-black px-2 py-1 text-center font-bold w-[62%]">
                   Deskripsi
                 </th>
               </tr>
@@ -237,13 +236,13 @@ export const RaportPklSheet: React.FC<RaportPklSheetProps> = ({
                 );
                 return (
                   <tr key={tp.key}>
-                    <td className="border border-black px-2 py-2 align-top">
+                    <td className="border border-black px-2 py-1.5 align-top">
                       {tp.officialLabel}
                     </td>
-                    <td className="border border-black px-1.5 py-2 text-center align-top font-bold tabular-nums">
+                    <td className="border border-black px-1.5 py-1.5 text-center align-top font-bold tabular-nums">
                       {scoreVal > 0 ? scoreVal : '-'}
                     </td>
-                    <td className="border border-black px-2 py-2 align-top text-justify">
+                    <td className="border border-black px-2 py-1.5 align-top text-justify">
                       {desc}
                     </td>
                   </tr>
@@ -254,14 +253,14 @@ export const RaportPklSheet: React.FC<RaportPklSheetProps> = ({
         </div>
 
         {/* Catatan Box */}
-        <div className="border border-black px-2.5 py-2 text-[9.5pt] leading-[1.35] print-avoid-break">
+        <div className="border border-black px-2.5 py-1.5 text-[12pt] leading-[1.24] print-avoid-break">
           <div className="font-bold">Catatan :</div>
           <div className="mt-0.5 text-justify">{catatanText}</div>
         </div>
 
         {/* Kehadiran Box (Akumulasi langsung dari Monitoring_5_Tahap; 2 Alpha = 1 dibulatkan ke atas) */}
         <div className="pt-0.5 print-avoid-break">
-          <table className="w-[340px] max-w-full border-collapse border border-black text-[9.5pt]">
+          <table className="hubin-compact-table w-[340px] max-w-full border-collapse border border-black text-[12pt] leading-[1.25]">
             <thead>
               <tr>
                 <th
@@ -274,7 +273,7 @@ export const RaportPklSheet: React.FC<RaportPklSheetProps> = ({
             </thead>
             <tbody>
               <tr>
-                <td className="border border-black px-2 py-0.5 w-44">Sakit</td>
+                <td className="border border-black px-2 py-0.5 w-48">Sakit</td>
                 <td className="border border-black px-2 py-0.5">
                   <div className="flex items-center justify-between tabular-nums">
                     <span>{formatAttendanceDays(attendance.sakit)}</span>
@@ -305,11 +304,11 @@ export const RaportPklSheet: React.FC<RaportPklSheetProps> = ({
         </div>
 
         {/* Signatures — positioned left & right with centered text inside each block and equal height slot */}
-        <div className="flex justify-between items-stretch gap-8 px-4 pt-3 text-[10pt] leading-[1.3] print-avoid-break">
-          <div className="min-w-[205px] flex flex-col items-center text-center">
+        <div className="flex justify-between items-stretch gap-8 px-4 pt-2 text-[12pt] leading-[1.24] print-avoid-break">
+          <div className="min-w-[220px] flex flex-col items-center text-center">
             <div className="invisible">Ponorogo, {tglCetakDisplay}</div>
             <div>Guru Pembimbing,</div>
-            <div className="h-[78px] shrink-0" />
+            <div className="h-[74px] shrink-0" />
             <div className="font-bold underline mt-auto">
               {namaPembimbing && namaPembimbing !== '-'
                 ? namaPembimbing
@@ -317,7 +316,7 @@ export const RaportPklSheet: React.FC<RaportPklSheetProps> = ({
             </div>
           </div>
 
-          <div className="min-w-[215px] flex flex-col items-center text-center">
+          <div className="min-w-[235px] flex flex-col items-center text-center">
             <div>
               Ponorogo,{' '}
               {tglCetakDisplay !== '-'
@@ -325,8 +324,8 @@ export const RaportPklSheet: React.FC<RaportPklSheetProps> = ({
                 : '..................................'}
             </div>
             <div>Pembimbing Dunia Kerja,</div>
-            <div className="h-[78px] shrink-0 flex items-center justify-center">
-              {useQrDudi ? <QrCodeSvg value={verifyUrl} size={62} /> : null}
+            <div className="h-[74px] shrink-0 flex items-center justify-center">
+              {useQrDudi ? <QrCodeSvg value={verifyUrl} size={60} /> : null}
             </div>
             <div className="font-bold underline mt-auto">{instrukturDisplay}</div>
           </div>

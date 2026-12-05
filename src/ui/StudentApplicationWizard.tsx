@@ -6,6 +6,7 @@ import { WizardStep1Identity } from './student-wizard/WizardStep1Identity';
 import { WizardStep2Bio } from './student-wizard/WizardStep2Bio';
 import { WizardStep3DudiMap } from './student-wizard/WizardStep3DudiMap';
 import { CrudLoadingOverlay, TopProgressBar } from './CrudProgressFeedback';
+import { AppleConfirmModal } from './AppleConfirmModal';
 
 interface StudentApplicationWizardProps {
   isOpen: boolean;
@@ -28,12 +29,17 @@ export const StudentApplicationWizard: React.FC<StudentApplicationWizardProps> =
           e.preventDefault();
           return;
         }
+        if (wizard.pendingSubmitPayload) {
+          e.preventDefault();
+          wizard.cancelSubmitApplication();
+          return;
+        }
         onClose();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, wizard.submitting, onClose]);
+  }, [isOpen, wizard.submitting, wizard.pendingSubmitPayload, wizard.cancelSubmitApplication, onClose]);
 
   if (!isOpen) return null;
 
@@ -277,6 +283,22 @@ export const StudentApplicationWizard: React.FC<StudentApplicationWizardProps> =
           subtitle="Mohon tunggu sejenak dan jangan tutup halaman atau browser Anda sampai bukti konfirmasi resmi muncul."
         />
       </div>
+
+      <AppleConfirmModal
+        isOpen={Boolean(wizard.pendingSubmitPayload)}
+        onClose={wizard.cancelSubmitApplication}
+        onConfirm={() => void wizard.confirmSubmitApplication()}
+        title="Konfirmasi Kirim Pengajuan PKL?"
+        description={
+          wizard.pendingSubmitPayload
+            ? `Pengajuan PKL atas nama ${wizard.pendingSubmitPayload.nama} (${wizard.pendingSubmitPayload.nis}) ke ${wizard.pendingSubmitPayload.nama_dudi} (${wizard.pendingSubmitPayload.hari_kerja}, ${wizard.pendingSubmitPayload.jam_kerja}) akan dikirim dan disimpan ke Cloud Server.`
+            : ''
+        }
+        sheetName="Data_Pengajuan_PKL"
+        confirmText="Ya, Kirim Pengajuan"
+        variant="primary"
+        loading={wizard.submitting}
+      />
     </div>
   );
 };

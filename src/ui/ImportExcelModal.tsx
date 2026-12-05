@@ -22,6 +22,7 @@ import {
   readUploadedWorkbookSheets,
 } from '../core/utils/xlsxGenerator';
 import { CrudLoadingOverlay, TopProgressBar } from './CrudProgressFeedback';
+import { AppleConfirmModal } from './AppleConfirmModal';
 
 export interface ImportCommitOptions {
   upsertExisting: boolean;
@@ -402,6 +403,7 @@ export function ImportExcelModal<T extends Record<string, any>>({
   const [autoCreateMissingGuru, setAutoCreateMissingGuru] = useState<boolean>(true);
   const [importAllDetectedSheets, setImportAllDetectedSheets] = useState<boolean>(false);
   const [detectedBatchSheets, setDetectedBatchSheets] = useState<BatchWorkbookSheetPayload[]>([]);
+  const [confirmOpen, setConfirmOpen] = useState(false);
 
   const templateColumns = useMemo(
     () =>
@@ -446,6 +448,7 @@ export function ImportExcelModal<T extends Record<string, any>>({
       setImportAllDetectedSheets(false);
       setErrorMsg(null);
       setResultBanner(null);
+      setConfirmOpen(false);
     }
   }, [isOpen, moduleId]);
 
@@ -943,7 +946,7 @@ export function ImportExcelModal<T extends Record<string, any>>({
             </button>
             <button
               type="button"
-              onClick={handleCommitImport}
+              onClick={() => setConfirmOpen(true)}
               disabled={(!canCommitBatch && parsedRows.length === 0) || importing}
               className="flex items-center gap-1.5 px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-sm font-semibold shadow-xs disabled:opacity-40 disabled:cursor-not-allowed transition-all cursor-pointer"
             >
@@ -972,6 +975,28 @@ export function ImportExcelModal<T extends Record<string, any>>({
           progressPercent={progressPercent}
         />
       </div>
+
+      <AppleConfirmModal
+        isOpen={confirmOpen}
+        onClose={() => !importing && setConfirmOpen(false)}
+        onConfirm={() => {
+          void handleCommitImport().finally(() => setConfirmOpen(false));
+        }}
+        title={
+          canCommitBatch
+            ? `Konfirmasi Import ${detectedBatchSheets.length} Sheet (${totalBatchRows} Baris)?`
+            : `Konfirmasi Import ${parsedRows.length} Baris ke ${moduleTitle}?`
+        }
+        description={`${
+          upsertExisting
+            ? 'Mode Upsert aktif (data dengan identitas sama akan diperbarui). '
+            : 'Hanya data baru yang ditambahkan. '
+        }Data akan dikirim dan disinkronkan relasinya di Database Cloud Server.`}
+        sheetName={canCommitBatch ? 'Workbook_Multi_Sheet' : tableName || selectedSheet || moduleTitle}
+        confirmText="Ya, Mulai Import"
+        variant="success"
+        loading={importing}
+      />
     </div>
   );
 }

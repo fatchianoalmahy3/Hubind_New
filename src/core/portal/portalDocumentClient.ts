@@ -38,6 +38,13 @@ export const portalDocumentClient = {
     alamatDudi?: string;
     tanggalSurat?: string;
     kepalaSekolah?: string;
+    statusIzinOrtu?: string;
+    rentangTanggal?: string;
+    tanggalMulaiIzin?: string;
+    tanggalSelesaiIzin?: string;
+    namaOrtuWali?: string;
+    catatanPerizinan?: string;
+    alasanIzin?: string;
   }): Promise<{
     success: boolean;
     pdfUrl: string;
@@ -48,7 +55,7 @@ export const portalDocumentClient = {
     const toastId = ToastManager.getInstance().show(
       'Membuat Surat PDF di Google Drive...',
       'pending',
-      `Mengonversi surat permohonan ${payload.namaSiswa || ''} ke PDF`
+      `Mengonversi surat resmi ${payload.namaSiswa || ''} ke PDF`
     );
 
     const targetSheet =
@@ -71,13 +78,20 @@ export const portalDocumentClient = {
         gasTimeoutMs: 32_000,
         payload: {
           ...payload,
+          sourceSheet: targetSheet,
           perizinanId: payload.perizinanId || targetRecordId,
           noPerizinan: payload.noPerizinan || payload.noPengajuan || targetRecordId,
         },
         mapGasResult: async (json, status, ok) => {
-          if (!ok || json?.error || !json?.pdfUrl) {
+          const rawErr = String(json?.error || '');
+          if (/DriveApp|DocumentApp|getFoldersByName|do not have permission|auth\/drive/i.test(rawErr)) {
             throw new Error(
-              json?.error ||
+              'Layanan Cloud Server (Apps Script) belum mendapat izin Google Drive & Docs. Buka Integrasi API Server -> file 04_PdfAndYearlyRollover -> jalankan fungsi authorizeDriveAndDocsPermissions() 1x (Run -> Review Permissions -> Allow), lalu Deploy New Version (Execute as: Me). Atau gunakan tombol "Cetak / PDF Lokal".'
+            );
+          }
+          if (!ok || rawErr || !json?.pdfUrl) {
+            throw new Error(
+              rawErr ||
                 `Cloud Server belum mengembalikan URL PDF (HTTP ${status}). Pastikan konfigurasi server sudah aktif.`
             );
           }
@@ -110,7 +124,7 @@ export const portalDocumentClient = {
             pdfUrl,
             fileId: String(json.fileId || ''),
             fileName: String(json.fileName || ''),
-            message: 'Surat Permohonan PDF berhasil dibuat di Google Drive.',
+            message: 'Surat Resmi PDF berhasil dibuat di Google Drive.',
           };
         },
       });
@@ -120,17 +134,21 @@ export const portalDocumentClient = {
         toastId,
         'PDF Surat Siap di Google Drive!',
         'success',
-        'Tautan PDF otomatis ditambahkan ke pesan WhatsApp & database.'
+        'Tautan PDF otomatis ditambahkan ke pesan WhatsApp & database Cloud Server.'
       );
       return result;
     } catch (err: any) {
+      const rawMsg = String(err?.message || '');
+      const cleanMessage = /DriveApp|DocumentApp|getFoldersByName|do not have permission|auth\/drive/i.test(rawMsg)
+        ? 'Cloud Server (Apps Script) belum diotorisasi akses Google Drive & Docs. Buka Integrasi API Server -> jalankan authorizeDriveAndDocsPermissions() di file 04_PdfAndYearlyRollover -> Deploy New Version (Execute as: Me).'
+        : rawMsg || 'Pastikan layanan Cloud Server aktif & terotorisasi Google Drive.';
       ToastManager.getInstance().update(
         toastId,
         'Gagal Membuat PDF Surat',
         'error',
-        err?.message || 'Pastikan layanan Cloud Server aktif & terotorisasi Google Drive.'
+        cleanMessage
       );
-      throw err;
+      throw new Error(cleanMessage);
     }
   },
 
